@@ -7,7 +7,8 @@ import java.util.List;
 
 @Repository
 public class PublicationMetricsRepository {
-    public record PublicationCounts(int telegramDay, int telegramWeek, int vkDay, int vkWeek) {}
+    public record PublicationCounts(int telegramDay, int telegramWeek, int vkDay, int vkWeek,
+                                    int vkVacanciesDay, int vkVacanciesWeek) {}
 
     public record TelegramCandidate(String hhId, String verdict, boolean publishedInTelegram, boolean publishedInVk) {}
 
@@ -23,7 +24,9 @@ public class PublicationMetricsRepository {
             SELECT COUNT(CASE WHEN platform = 'telegram' AND published_at >= ? THEN 1 END) AS telegram_day,
                    COUNT(CASE WHEN platform = 'telegram' THEN 1 END) AS telegram_week,
                    COUNT(CASE WHEN platform = 'vk' AND published_at >= ? THEN 1 END) AS vk_day,
-                   COUNT(CASE WHEN platform = 'vk' THEN 1 END) AS vk_week
+                   COUNT(CASE WHEN platform = 'vk' THEN 1 END) AS vk_week,
+                   COUNT(CASE WHEN platform = 'vk_vacancy' AND published_at >= ? THEN 1 END) AS vk_vacancies_day,
+                   COUNT(CASE WHEN platform = 'vk_vacancy' THEN 1 END) AS vk_vacancies_week
             FROM (
                 SELECT 'telegram' AS platform, channel_published_at AS published_at
                 FROM vacancies WHERE channel_published_at >= ?
@@ -35,10 +38,14 @@ public class PublicationMetricsRepository {
                     SELECT vk_post_id, published_at
                     FROM vk_articles WHERE vk_post_id IS NOT NULL AND published_at >= ?
                 ) vk_posts GROUP BY post_id
+                UNION ALL
+                SELECT 'vk_vacancy' AS platform, vk_published_at AS published_at
+                FROM vacancies WHERE vk_post_id IS NOT NULL AND vk_published_at >= ?
             ) publications
             """, (rs, row) -> new PublicationCounts(
-                rs.getInt("telegram_day"), rs.getInt("telegram_week"), rs.getInt("vk_day"), rs.getInt("vk_week")),
-            day, day, week, week, week);
+                rs.getInt("telegram_day"), rs.getInt("telegram_week"), rs.getInt("vk_day"), rs.getInt("vk_week"),
+                rs.getInt("vk_vacancies_day"), rs.getInt("vk_vacancies_week")),
+            day, day, day, week, week, week, week);
     }
 
     /** Исходы только тех вакансий, которые были собраны с начала окна. */

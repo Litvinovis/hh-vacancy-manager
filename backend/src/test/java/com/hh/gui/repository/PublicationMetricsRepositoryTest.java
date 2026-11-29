@@ -45,7 +45,7 @@ class PublicationMetricsRepositoryTest {
         jdbc.update("INSERT INTO vk_articles VALUES ('125', ?), ('126', ?), (NULL, ?)", today, old, today);
 
         var repo = new PublicationMetricsRepository(jdbc);
-        assertEquals(new PublicationMetricsRepository.PublicationCounts(2, 3, 2, 3), repo.countSince(day, week));
+        assertEquals(new PublicationMetricsRepository.PublicationCounts(2, 3, 2, 3, 2, 3), repo.countSince(day, week));
         var cohort = repo.editorialTelegramSince(week);
         assertEquals(2, cohort.size());
         assertEquals(2, cohort.stream().filter(List.of(
