@@ -27,6 +27,7 @@ public class PublicationDashboardMetrics {
     private final PublicationMetricsRepository publications;
     private final SearchRepository searches;
     private final MultiGauge published;
+    private final MultiGauge vkVacancies;
     private final MultiGauge cohort;
 
     public PublicationDashboardMetrics(SchemaMigrator schema, PublicationMetricsRepository publications,
@@ -36,6 +37,8 @@ public class PublicationDashboardMetrics {
         this.searches = searches;
         this.published = MultiGauge.builder("hh_dashboard_publications")
             .description("Публикации из БД за окно. Вакансии в Telegram, отдельные посты в VK").register(meters);
+        this.vkVacancies = MultiGauge.builder("hh_dashboard_vk_vacancies")
+            .description("Число отдельных вакансий, опубликованных в VK за окно, включая подборки").register(meters);
         this.cohort = MultiGauge.builder("hh_dashboard_telegram_cohort")
             .description("Исходы вакансий, собранных из Telegram редакционным поиском за 7 суток").register(meters);
     }
@@ -70,6 +73,10 @@ public class PublicationDashboardMetrics {
             publication("telegram", "7d", counts.telegramWeek()),
             publication("vk", "24h", counts.vkDay()),
             publication("vk", "7d", counts.vkWeek())
+        ), true);
+        vkVacancies.register(List.of(
+            MultiGauge.Row.of(Tags.of("window", "24h"), counts.vkVacanciesDay()),
+            MultiGauge.Row.of(Tags.of("window", "7d"), counts.vkVacanciesWeek())
         ), true);
         List<MultiGauge.Row<?>> rows = new ArrayList<>();
         byChannel.forEach((channel, values) -> {
