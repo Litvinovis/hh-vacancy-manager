@@ -38,6 +38,7 @@ class VkNotifierTest {
     private final AtomicReference<String> lastSaveWallPhotoBody = new AtomicReference<>();
     /** Сколько первых загрузок PNG сервер VK «примет», но вернёт пустое photo. */
     private volatile int emptyPhotoUploads;
+    private boolean disconnectFirstUploadServer;
     private int[] uploadHttpStatuses = {};
     private final java.util.List<Long> sleeps = new java.util.ArrayList<>();
     private final java.util.concurrent.atomic.AtomicInteger uploadServerRequests = new java.util.concurrent.atomic.AtomicInteger();
@@ -70,11 +71,16 @@ class VkNotifierTest {
         });
         server.createContext("/method/photos.getWallUploadServer", ex -> {
             lastUploadServerBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            uploadServerRequests.incrementAndGet();
-            byte[] body = ("{\"response\":{\"upload_url\":\"http://127.0.0.1:" + port + "/upload\"}}")
+            int attempt = uploadServerRequests.incrementAndGet();
+            String uploadPath = disconnectFirstUploadServer && attempt == 1 ? "/disconnect" : "/upload";
+            byte[] body = ("{\"response\":{\"upload_url\":\"http://127.0.0.1:" + port + uploadPath + "\"}}")
                 .getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, body.length);
             ex.getResponseBody().write(body);
+            ex.close();
+        });
+        server.createContext("/disconnect", ex -> {
+            ex.getRequestBody().readAllBytes();
             ex.close();
         });
         server.createContext("/upload", ex -> {
@@ -306,6 +312,18 @@ class VkNotifierTest {
         assertEquals(java.util.List.of(1500L, 3000L, 6000L), sleeps);
         assertNotNull(lastSaveWallPhotoBody.get());
         assertNull(lastRequestBody.get(), "загрузка картинки не должна публиковать пост");
+    }
+
+    @Test
+    void uploadWallPhoto_disconnectedUpload_retriesWithFreshUploadUrl() {
+        ReflectionTestUtils.setField(notifier, "photoUploadToken", "STATIC_USER_TOKEN");
+        disconnectFirstUploadServer = true;
+
+        assertEquals("photo-123456789_42", notifier.uploadWallPhoto(new byte[]{1}, "card.png"));
+        assertEquals(2, uploadServerRequests.get());
+        assertEquals(1, uploads.get());
+        assertEquals(java.util.List.of(1500L), sleeps);
+        assertNull(lastRequestBody.get());
     }
 
     @Test
