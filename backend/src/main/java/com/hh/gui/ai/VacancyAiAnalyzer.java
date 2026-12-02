@@ -1055,7 +1055,7 @@ public class VacancyAiAnalyzer {
                 metrics.recordEdgeBlock(provider);
                 // Модель тут ни при чём — щит не пустил сам запрос, поэтому в сообщении
                 // не упоминаем её: иначе FreeModelUpdater спишет исправную модель.
-                log.warn("Запрос к {} заблокирован щитом перед API (HTTP {}): {}", provider, code, body);
+                log.warn("Запрос к {} заблокирован щитом перед API (HTTP {})", provider, code);
                 throw new LlmException(kind, code, "Заблокировано щитом перед API (" + provider + ")");
             }
             if (kind == LlmException.Kind.GEO_BLOCKED) {
@@ -1068,10 +1068,11 @@ public class VacancyAiAnalyzer {
             // Пробные вызовы с явной моделью (FreeModelUpdater, CommentRadar) регулярно ловят
             // 403 от free-моделей с ограничениями провайдера — это ожидаемый исход проверки,
             // а не сбой системы, поэтому WARN. Боевые вызовы — ERROR.
+            // Тело нужно для классификации, но в нём провайдер может вернуть данные запроса.
             if (probe) {
-                log.warn("Ошибка LLM API {} ({}, проба модели {}): {}", code, provider, modelOverride, body);
+                log.warn("Ошибка LLM API {} ({}, проба модели {}): {}", code, provider, modelOverride, kind);
             } else {
-                log.error("Ошибка LLM API {} ({}): {}", code, provider, body);
+                log.error("Ошибка LLM API {} ({}): {}", code, provider, kind);
             }
             throw new LlmException(kind, code, "LLM API returned " + code + " (" + provider + ")");
         }

@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -252,6 +254,10 @@ public class VkNotifier {
                 throw new java.io.IOException("VK upload отклонён: HTTP " + code);
             }
             return HttpUtil.readBody(conn, code);
+        } catch (SocketTimeoutException | SocketException e) {
+            // Повторяем только передачу PNG. Сохранение фото и публикация идут после неё.
+            log.warn("Временный сетевой сбой VK upload: {}", e.getClass().getSimpleName());
+            return null;
         } finally {
             conn.disconnect();
         }

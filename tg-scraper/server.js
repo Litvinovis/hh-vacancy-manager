@@ -26,7 +26,7 @@
 const http = require('http');
 const path = require('path');
 const { URL } = require('url');
-const { chromium } = require('playwright');
+const { chromium, errors } = require('playwright');
 
 const PORT = parseInt(process.env.TG_SCRAPER_PORT || '8096', 10);
 const HOST = process.env.TG_SCRAPER_HOST || '127.0.0.1';
@@ -375,22 +375,19 @@ async function openChannel(page, channel) {
   await searchBox.fill('');
   await searchBox.fill(`@${channel}`);
 
-  // Ждём нужную строку в выдаче, а не фиксированные 2 с: первый поиск после простоя
-  // (обход каналов раз в час) не успевал отрисоваться — 20 из ~420 чтений за 20–27.09
-  // падали с channel_not_found и проходили только на повторе из hh-gui.
-  const deadline = Date.now() + SEARCH_WAIT_MS;
-  do {
-    await page.waitForTimeout(500);
-    const rows = await page.$$('a.chatlist-chat');
-    for (const row of rows) {
-      const subtitle = await row.$eval('.row-subtitle', (el) => el.textContent).catch(() => '');
-      if (subtitle && subtitle.toLowerCase().startsWith(`@${channel.toLowerCase()},`)) {
-        await row.click({ force: true });
-        return true;
-      }
-    }
-  } while (Date.now() < deadline);
-  return false;
+  // Telegram перерисовывает результаты во время поиска. Locator заново находит
+  // нужную строку при клике, если старый DOM-узел был заменён.
+  const username = channel.replace(/[.*+?^{}()|[\]\\$]/g, '\\$&');
+  const subtitle = page.locator('.row-subtitle').filter({ hasText: new RegExp('^@' + username + ',', 'i') });
+  const row = page.locator('a.chatlist-chat:visible').filter({ has: subtitle }).first();
+  try {
+    await row.waitFor({ timeout: SEARCH_WAIT_MS });
+  } catch (e) {
+    if (e instanceof errors.TimeoutError) return false;
+    throw e;
+  }
+  await row.click({ timeout: SEARCH_WAIT_MS });
+  return true;
 }
 
 /**
