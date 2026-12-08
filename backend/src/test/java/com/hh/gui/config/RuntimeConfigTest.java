@@ -76,12 +76,13 @@ class RuntimeConfigTest {
         assertTrue(m.containsKey("vkCommentModerationEnabled"));
         assertTrue(m.containsKey("vkCommentModerationDryRun"));
         assertTrue(m.containsKey("vkCommentModerationWhitelist"));
+        assertTrue(m.containsKey("vkCommentModerationAutoThreshold"));
         assertTrue(m.containsKey("scrapeMaxPerRun"));
         assertTrue(m.containsKey("channelMinScore"));
         assertTrue(m.containsKey("vkDigestMaxSize"));
         assertTrue(m.containsKey("vkQueueMaxAgeHours"));
         assertTrue(m.containsKey("vkSeoTime"));
-        assertEquals(45, m.size());
+        assertEquals(46, m.size());
     }
 
     // ═══════ Descriptors ═══════
@@ -89,7 +90,7 @@ class RuntimeConfigTest {
     @Test
     void descriptorsCoversAllKeys() {
         List<RuntimeConfig.SettingDescriptor> descs = config.getDescriptors();
-        assertEquals(44, descs.size());
+        assertEquals(45, descs.size());
         Set<String> keys = new HashSet<>();
         for (var d : descs) {
             assertNotNull(d.key);
@@ -270,6 +271,16 @@ class RuntimeConfigTest {
         Map<String, Object> updates = Map.of("vkCommentModerationWhitelist", "durov");
         Map<String, String> errors = config.apply(updates);
         assertTrue(errors.containsKey("vkCommentModerationWhitelist"));
+    }
+
+    @Test
+    void applyVkCommentModerationAutoThreshold() {
+        assertEquals(90, config.getVkCommentModerationAutoThreshold(), "порог по умолчанию 90%");
+        Map<String, String> errors = config.apply(Map.of("vkCommentModerationAutoThreshold", 80));
+        assertTrue(errors.isEmpty());
+        assertEquals(80, config.getVkCommentModerationAutoThreshold());
+        assertTrue(config.apply(Map.of("vkCommentModerationAutoThreshold", 150))
+            .containsKey("vkCommentModerationAutoThreshold"));
     }
 
     @Test

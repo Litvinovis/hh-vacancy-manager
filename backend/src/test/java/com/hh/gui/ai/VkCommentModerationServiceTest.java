@@ -63,9 +63,56 @@ class VkCommentModerationServiceTest {
         }
     }
 
+    private static class FakeModeratorClient extends com.hh.gui.client.VkModeratorClient {
+        int actionCalls = 0;
+        String lastType;
+        long lastCommentId;
+        long lastUserId;
+        int lastBanDays;
+        boolean resultOk = true;
+        @Override
+        public ActionResult action(String type, String groupId, long postId, long commentId, long userId, int banDays) {
+            actionCalls++;
+            lastType = type;
+            lastCommentId = commentId;
+            lastUserId = userId;
+            lastBanDays = banDays;
+            return new ActionResult(resultOk, resultOk ? "banned_and_deleted" : "ban_menu_item",
+                resultOk ? null : "пункт не найден", null);
+        }
+    }
+
+    private static class ActionRepo extends FakeRepo {
+        final Map<Long, VkCommentFinding> byId = new HashMap<>();
+        final List<String> actionUpdates = new ArrayList<>();
+        @Override
+        public VkCommentFinding save(VkCommentFinding f) {
+            super.save(f);
+            f.setId((long) (byId.size() + 1));
+            byId.put(f.getId(), f);
+            return f;
+        }
+        @Override
+        public VkCommentFinding findById(long id) { return byId.get(id); }
+        @Override
+        public int updateAction(long id, String actionStatus, String actionError) {
+            actionUpdates.add(id + ":" + actionStatus);
+            VkCommentFinding f = byId.get(id);
+            if (f != null) f.setActionStatus(actionStatus);
+            return f != null ? 1 : 0;
+        }
+        @Override
+        public int updateStatus(long id, String status) {
+            VkCommentFinding f = byId.get(id);
+            if (f != null) f.setStatus(status);
+            return f != null ? 1 : 0;
+        }
+    }
+
     private FakeVkReaderClient vk;
     private FakeRepo repo;
     private FakeAnalyzer analyzer;
+    private FakeModeratorClient moderator;
     private RuntimeConfig config;
     private VkCommentModerationService service;
 
@@ -74,8 +121,9 @@ class VkCommentModerationServiceTest {
         vk = new FakeVkReaderClient();
         repo = new FakeRepo();
         analyzer = new FakeAnalyzer();
+        moderator = new FakeModeratorClient();
         config = new RuntimeConfig();
-        service = new VkCommentModerationService(vk, repo, analyzer, config, "1");
+        service = new VkCommentModerationService(vk, repo, analyzer, config, moderator, "1");
     }
 
     private void onePostWithComment(VkReaderClient.VkComment comment) {
@@ -90,7 +138,7 @@ class VkCommentModerationServiceTest {
 
     @Test
     void scanAll_noGroupId_doesNothing() {
-        service = new VkCommentModerationService(vk, repo, analyzer, config, "");
+        service = new VkCommentModerationService(vk, repo, analyzer, config, moderator, "");
         assertEquals(0, service.scanAll());
         assertTrue(repo.saved.isEmpty());
     }
@@ -223,5 +271,79 @@ class VkCommentModerationServiceTest {
     @Test
     void processComment_groupOwnComment_returnsFalse() {
         assertFalse(service.processComment(100, comment(603, -1, "ответ сообщества")));
+    }
+
+    @Test
+    void dryRunOn_spamDetected_noAction() {
+        assertTrue(service.processComment(100, comment(700, 42, "Казино!")));
+        assertEquals(0, moderator.actionCalls, "dry-run включён по умолчанию — действий быть не должно");
+    }
+
+    @Test
+    void dryRunOff_confidentSpam_triggersDeleteAndBan() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        config.setVkCommentModerationDryRun(false);
+
+        assertTrue(service.processComment(100, comment(701, 42, "Казино!")));
+
+        assertEquals(1, moderator.actionCalls);
+        assertEquals("delete_and_ban", moderator.lastType);
+        assertEquals(701, moderator.lastCommentId);
+        assertEquals(42, moderator.lastUserId);
+        assertEquals(7, moderator.lastBanDays);
+        assertEquals(List.of("1:done"), actionRepo.actionUpdates);
+        assertEquals(VkCommentFinding.STATUS_CONFIRMED_SPAM, actionRepo.byId.get(1L).getStatus());
+    }
+
+    @Test
+    void dryRunOff_lowConfidence_noAction() {
+        analyzer.verdictJson = "{\"spam\": true, \"confidence\": 0.5, \"reason\": \"сомнительно\"}";
+        config.setVkCommentModerationDryRun(false);
+        assertTrue(service.processComment(100, comment(702, 42, "Подозрительно")));
+        assertEquals(0, moderator.actionCalls, "уверенность ниже порога 90% — только находка");
+    }
+
+    @Test
+    void dryRunOff_ham_noAction() {
+        analyzer.verdictJson = "{\"spam\": false, \"confidence\": 0.99, \"reason\": \"вопрос\"}";
+        config.setVkCommentModerationDryRun(false);
+        assertTrue(service.processComment(100, comment(703, 42, "Какая вилка?")));
+        assertEquals(0, moderator.actionCalls);
+    }
+
+    @Test
+    void executeAction_failedSidecar_recordsFailedStatus() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        service.processComment(100, comment(704, 42, "Казино!"));
+        moderator.resultOk = false;
+
+        var result = service.executeAction(1L);
+
+        assertFalse(result.ok());
+        assertEquals(List.of("1:failed"), actionRepo.actionUpdates);
+    }
+
+    @Test
+    void executeAction_alreadyDone_skipsSidecar() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        service.processComment(100, comment(705, 42, "Казино!"));
+        actionRepo.byId.get(1L).setActionStatus("done");
+
+        var result = service.executeAction(1L);
+
+        assertTrue(result.ok());
+        assertEquals(0, moderator.actionCalls);
+    }
+
+    @Test
+    void executeAction_missingFinding_returnsNotFound() {
+        // ActionRepo переопределяет findById (у базового FakeRepo jdbc=null); в byId пусто — находки нет.
+        service = new VkCommentModerationService(vk, new ActionRepo(), analyzer, config, moderator, "1");
+        var result = service.executeAction(999);
+        assertFalse(result.ok());
+        assertEquals("not_found", result.step());
     }
 }

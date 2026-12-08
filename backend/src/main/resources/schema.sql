@@ -273,6 +273,9 @@ CREATE TABLE IF NOT EXISTS vk_comment_findings (
     confidence REAL NOT NULL DEFAULT 0,
     reason TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'new',
+    action_status TEXT DEFAULT NULL,
+    action_error TEXT DEFAULT NULL,
+    acted_at TEXT DEFAULT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(comment_id)

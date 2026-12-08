@@ -94,4 +94,25 @@ class VkCommentFindingRepositoryTest {
         save(531, VkCommentFinding.VERDICT_SPAM, VkCommentFinding.STATUS_NEW);
         assertEquals(2, repo.findAll(50).size());
     }
+
+    @Test
+    void findById_returnsSavedFinding() {
+        VkCommentFinding f = save(540, VkCommentFinding.VERDICT_SPAM, VkCommentFinding.STATUS_NEW);
+        VkCommentFinding found = repo.findById(f.getId());
+        assertNotNull(found);
+        assertEquals(540, found.getCommentId());
+        assertNull(found.getActionStatus());
+        assertNull(repo.findById(999999));
+    }
+
+    @Test
+    void updateAction_recordsStatusErrorAndTimestamp() {
+        VkCommentFinding f = save(541, VkCommentFinding.VERDICT_SPAM, VkCommentFinding.STATUS_NEW);
+        int updated = repo.updateAction(f.getId(), "failed", "пункт не найден\nDOM: <div>");
+        assertEquals(1, updated);
+        VkCommentFinding found = repo.findById(f.getId());
+        assertEquals("failed", found.getActionStatus());
+        assertTrue(found.getActionError().contains("DOM:"));
+        assertNotNull(found.getActedAt());
+    }
 }

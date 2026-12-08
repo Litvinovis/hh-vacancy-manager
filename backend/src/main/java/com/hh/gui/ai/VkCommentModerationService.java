@@ -40,16 +40,19 @@ public class VkCommentModerationService {
     private final VkCommentFindingRepository repo;
     private final VacancyAiAnalyzer analyzer;
     private final RuntimeConfig runtimeConfig;
+    private final com.hh.gui.client.VkModeratorClient moderatorClient;
     private final String groupId;
     private final tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
 
     public VkCommentModerationService(VkReaderClient vkReaderClient, VkCommentFindingRepository repo,
                                        VacancyAiAnalyzer analyzer, RuntimeConfig runtimeConfig,
+                                       com.hh.gui.client.VkModeratorClient moderatorClient,
                                        @Value("${app.vk.group-id:}") String groupId) {
         this.vkReaderClient = vkReaderClient;
         this.repo = repo;
         this.analyzer = analyzer;
         this.runtimeConfig = runtimeConfig;
+        this.moderatorClient = moderatorClient;
         this.groupId = groupId;
     }
 
@@ -99,8 +102,45 @@ public class VkCommentModerationService {
         if (repo.existsByCommentId(comment.id())) return false;
         if (comment.text() == null || comment.text().isBlank()) return false;
         String postId = "wall-" + groupId + "_" + numericPostId;
-        saveFinding(postId, "https://vk.com/" + postId, comment);
+        VkCommentFinding finding = saveFinding(postId, "https://vk.com/" + postId, comment);
+        // Автодействие — только вне dry-run, только уверенный спам. Порог в процентах,
+        // чтобы настройка была целым числом как остальные number-параметры админки.
+        if (!runtimeConfig.isVkCommentModerationDryRun()
+                && VkCommentFinding.VERDICT_SPAM.equals(finding.getVerdict())
+                && finding.getConfidence() * 100 >= runtimeConfig.getVkCommentModerationAutoThreshold()) {
+            executeAction(finding.getId());
+        }
         return true;
+    }
+
+    /**
+     * Executes the GUI action (delete comment + 7-day ban, no unsubscribe) for one finding
+     * via the vk-moderator sidecar. Called manually from the admin panel regardless of
+     * dry-run (an explicit human decision), and automatically above the confidence
+     * threshold when dry-run is off. The finding keeps the full audit trail: action
+     * status, sidecar error and DOM dump on a selector miss.
+     */
+    public com.hh.gui.client.VkModeratorClient.ActionResult executeAction(long findingId) {
+        VkCommentFinding finding = repo.findById(findingId);
+        if (finding == null) {
+            return new com.hh.gui.client.VkModeratorClient.ActionResult(false, "not_found", "Находка не найдена", null);
+        }
+        if ("done".equals(finding.getActionStatus())) {
+            return new com.hh.gui.client.VkModeratorClient.ActionResult(true, "already_done", null, null);
+        }
+        long numericPostId = numericPostId(finding.getPostId());
+        var result = moderatorClient.action("delete_and_ban", groupId, numericPostId,
+            finding.getCommentId(), finding.getAuthorId(), 7);
+        String error = result.ok() ? null
+            : (result.error() == null ? "" : result.error()) + (result.dom() == null ? "" : "\nDOM:\n" + result.dom());
+        repo.updateAction(findingId, result.ok() ? "done" : "failed", error);
+        if (result.ok()) {
+            repo.updateStatus(findingId, VkCommentFinding.STATUS_CONFIRMED_SPAM);
+            log.info("Модерация VK: комментарий {} удалён, автор {} заблокирован на 7 дней", finding.getCommentId(), finding.getAuthorId());
+        } else {
+            log.warn("Модерация VK: действие по находке {} не выполнено ({}): {}", findingId, result.step(), result.error());
+        }
+        return result;
     }
 
     /** "wall-<owner>_<id>" → id; -1 when the format is unexpected. */
@@ -130,7 +170,7 @@ public class VkCommentModerationService {
 
     /** An LLM failure leaves verdict=unknown rather than losing the comment — a human
      *  still sees it in the admin panel. Ham is saved too, purely for dedup. */
-    private void saveFinding(String postId, String postLink, VkReaderClient.VkComment comment) {
+    private VkCommentFinding saveFinding(String postId, String postLink, VkReaderClient.VkComment comment) {
         VkCommentFinding finding = new VkCommentFinding();
         finding.setCommentId(comment.id());
         finding.setPostId(postId);
@@ -148,7 +188,7 @@ public class VkCommentModerationService {
             finding.setVerdict(VkCommentFinding.VERDICT_UNKNOWN);
             finding.setReason("LLM недоступен: " + e.getMessage());
         }
-        repo.save(finding);
+        return repo.save(finding);
     }
 
     /** Parses the strict-JSON verdict; anything unparseable becomes unknown for a human. */
