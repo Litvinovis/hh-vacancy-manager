@@ -135,6 +135,54 @@ class ArticleGeneratorTest {
         assertTrue(!ContentTopics.byKey("how_we_select").brief().contains("ручн"), "ручной проверки нет — бриф её не обещает");
     }
 
+    // ── служебные вступления модели (08.12.2026) ──
+
+    @Test
+    void withoutPreamble_stripsMetaIntros_keepsRealHooks() {
+        assertEquals("Сколько платят на удалёнке", ArticleGenerator.withoutPreamble(
+            "Вот вариант поста, соответствующий всем требованиям:\n\nСколько платят на удалёнке"));
+        assertEquals("Текст поста", ArticleGenerator.withoutPreamble(
+            "Конечно! Вот пост для сообщества:\n\nТекст поста"));
+        assertEquals("Сколько платят", ArticleGenerator.withoutPreamble(
+            "Вот вариант поста: Сколько платят"));
+        assertEquals("Сколько платят на удалёнке: срез", ArticleGenerator.withoutPreamble(
+            "Тема: Сколько платят на удалёнке: срез"));
+        // Настоящий хук, а не вступление: мета-слова нет — не трогаем
+        assertEquals("Вот сколько платят на удалёнке:", ArticleGenerator.withoutPreamble(
+            "Вот сколько платят на удалёнке:"));
+        assertEquals("Этот пост про зарплаты.", ArticleGenerator.withoutPreamble(
+            "Этот пост про зарплаты."));
+    }
+
+    @Test
+    void article_modelPreambleStripped_bodyStartsWithHook() {
+        // Живой случай 08.12.2026: вступление ушло в Telegram-пост жирным заголовком.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Вот вариант поста, соответствующий всем требованиям:\n\n"
+            + "Сколько платят на удалёнке: срез по вакансиям\n\n" + "х".repeat(400) + "\n\nА вы бы согласились?";
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("salary_snapshot", "article"));
+
+        assertEquals(1, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-12-08"));
+        String body = arts.updated.get(0).getBody();
+        assertTrue(body.startsWith("Сколько платят на удалёнке"), body);
+        assertTrue(!body.contains("Вот вариант поста"), body);
+    }
+
+    @Test
+    void seo_modelPreambleStripped() {
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Вот пост-обзор, соответствующий требованиям:\n\nАссистент на удалёнке: кто нужен\n\n"
+            + "х".repeat(400) + "\n\nА вы бы согласились?";
+        FakeArticles arts = new FakeArticles(); FakeVacancies vac = new FakeVacancies();
+        for (int i = 0; i < 5; i++) vac.approved.add(vacancy("Ассистент руководителя " + i, "Ромашка", 60000, "календарь"));
+        arts.toGenerate.add(plannedSeo("seo_assistant"));
+
+        assertEquals(1, new ArticleGenerator(arts, vac, ai).generateDue("2026-12-08"));
+        String body = arts.updated.get(0).getBody();
+        assertTrue(body.startsWith("Ассистент на удалёнке"), body);
+        assertTrue(body.contains(ArticleGenerator.SEO_CALL_TO_ACTION), body);
+    }
+
     // ── суммы в тексте — только из фактов (12.10.2026) ──
 
     @Test
