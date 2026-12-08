@@ -296,6 +296,54 @@ class VkCommentModerationServiceTest {
         assertEquals(VkCommentFinding.STATUS_CONFIRMED_SPAM, actionRepo.byId.get(1L).getStatus());
     }
 
+    private static class FakeNotifier extends com.hh.gui.service.TelegramNotifier {
+        final List<String> sent = new ArrayList<>();
+        @Override
+        public boolean send(String message) {
+            sent.add(message);
+            return true;
+        }
+    }
+
+    @Test
+    void dryRunOff_autoActionSuccess_notifiesTelegram() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        FakeNotifier notifier = new FakeNotifier();
+        service.setTelegramNotifier(notifier);
+        config.setVkCommentModerationDryRun(false);
+
+        service.processComment(100, comment(706, 42, "Казино! Заходи"));
+
+        assertEquals(1, notifier.sent.size());
+        assertTrue(notifier.sent.get(0).contains("забанен на 7 дней"));
+        assertTrue(notifier.sent.get(0).contains("wall-1_100?reply=706"));
+    }
+
+    @Test
+    void dryRunOff_autoActionFailure_notifiesTelegramWithStep() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        FakeNotifier notifier = new FakeNotifier();
+        service.setTelegramNotifier(notifier);
+        config.setVkCommentModerationDryRun(false);
+        moderator.resultOk = false;
+
+        service.processComment(100, comment(707, 42, "Казино!"));
+
+        assertEquals(1, notifier.sent.size());
+        assertTrue(notifier.sent.get(0).contains("автодействие не удалось"));
+        assertTrue(notifier.sent.get(0).contains("ban_menu_item"));
+    }
+
+    @Test
+    void dryRunOn_noTelegramNotification() {
+        FakeNotifier notifier = new FakeNotifier();
+        service.setTelegramNotifier(notifier);
+        service.processComment(100, comment(708, 42, "Казино!"));
+        assertTrue(notifier.sent.isEmpty(), "в dry-run действий нет — уведомлений тоже");
+    }
+
     @Test
     void dryRunOff_lowConfidence_noAction() {
         analyzer.verdictJson = "{\"spam\": true, \"confidence\": 0.5, \"reason\": \"сомнительно\"}";
