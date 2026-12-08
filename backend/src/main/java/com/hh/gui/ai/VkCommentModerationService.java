@@ -34,6 +34,7 @@ public class VkCommentModerationService {
     private static final int POSTS_PER_SCAN = 20;
     private static final int COMMENTS_PER_POST = 100;
     private static final int CLASSIFY_MAX_TOKENS = 200;
+    private static final long VK_READ_PAUSE_MS = 350;
 
     private final VkReaderClient vkReaderClient;
     private final VkCommentFindingRepository repo;
@@ -69,6 +70,15 @@ public class VkCommentModerationService {
         for (VkReaderClient.VkPost post : posts) {
             long numericPostId = numericPostId(post.postId());
             if (numericPostId <= 0) continue;
+            // VK режет пользовательский токен на ~3 запроса/с (error 6, поймано живьём
+            // 08.12.2026): посты без комментариев отвечают мгновенно, и цикл без паузы
+            // улетает в лимит. 350 мс между чтениями держат темп ниже порога.
+            try {
+                Thread.sleep(VK_READ_PAUSE_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return saved;
+            }
             for (VkReaderClient.VkComment comment : vkReaderClient.fetchComments(groupId, numericPostId, COMMENTS_PER_POST)) {
                 if (comment.fromId() <= 0) continue; // комментарии самого сообщества
                 if (whitelist.contains(comment.fromId())) continue;
