@@ -28,6 +28,9 @@ public class VkCommentFinding {
     private double confidence;
     private String reason = "";
     private String status = STATUS_NEW;
+    private String actionStatus;
+    private String actionError;
+    private String actedAt;
     private String createdAt;
     private String updatedAt;
 
@@ -66,6 +69,15 @@ public class VkCommentFinding {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public String getActionStatus() { return actionStatus; }
+    public void setActionStatus(String actionStatus) { this.actionStatus = actionStatus; }
+
+    public String getActionError() { return actionError; }
+    public void setActionError(String actionError) { this.actionError = actionError; }
+
+    public String getActedAt() { return actedAt; }
+    public void setActedAt(String actedAt) { this.actedAt = actedAt; }
 
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }

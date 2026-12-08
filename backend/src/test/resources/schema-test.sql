@@ -193,6 +193,9 @@ CREATE TABLE IF NOT EXISTS vk_comment_findings (
     confidence DOUBLE NOT NULL DEFAULT 0,
     reason VARCHAR(1024) DEFAULT '',
     status VARCHAR(16) NOT NULL DEFAULT 'new',
+    action_status VARCHAR(16) DEFAULT NULL,
+    action_error CLOB DEFAULT NULL,
+    acted_at VARCHAR(64) DEFAULT NULL,
     created_at VARCHAR(64) NOT NULL,
     updated_at VARCHAR(64) NOT NULL
 );

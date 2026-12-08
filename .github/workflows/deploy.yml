@@ -61,6 +61,7 @@ jobs:
             echo "No usable base commit (force-push or manual run) — deploying both sidecars to be safe"
             echo "scraper=true" >> "$GITHUB_OUTPUT"
             echo "tg_scraper=true" >> "$GITHUB_OUTPUT"
+            echo "vk_moderator=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
@@ -76,6 +77,32 @@ jobs:
           else
             echo "tg_scraper=false" >> "$GITHUB_OUTPUT"
           fi
+          if echo "$CHANGED" | grep -qE '^(vk-moderator/|scripts/vk-moderator\.service)'; then
+            echo "vk_moderator=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vk_moderator=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy vk-moderator sidecar
+        if: steps.changes.outputs.vk_moderator == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          DEPLOY_DIR=/opt/hh-gui/vk-moderator
+          NODE_BIN_DIR=/home/rover/.nvm/versions/node/v24.22.3/bin
+          export PATH="${NODE_BIN_DIR}:${PATH}"
+          NPM_BIN="${NODE_BIN_DIR}/npm"
+
+          sudo mkdir -p ${DEPLOY_DIR}
+          sudo cp vk-moderator/package.json vk-moderator/package-lock.json vk-moderator/server.js ${DEPLOY_DIR}/
+          sudo chown rover:rover ${DEPLOY_DIR} ${DEPLOY_DIR}/package.json ${DEPLOY_DIR}/package-lock.json ${DEPLOY_DIR}/server.js
+
+          cd ${DEPLOY_DIR}
+          ${NPM_BIN} ci --omit=dev --ignore-scripts
+          ${NPM_BIN} exec playwright install chromium
+
+          sudo cp "$GITHUB_WORKSPACE/scripts/vk-moderator.service" /etc/systemd/system/vk-moderator.service
+          sudo systemctl daemon-reload
+          sudo systemctl enable vk-moderator
+          sudo systemctl restart vk-moderator
 
       - name: Deploy scraper sidecar
         if: steps.changes.outputs.scraper == 'true' || github.event_name == 'workflow_dispatch'

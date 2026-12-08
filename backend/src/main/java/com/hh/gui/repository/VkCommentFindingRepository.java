@@ -30,6 +30,9 @@ public class VkCommentFindingRepository {
         f.setConfidence(rs.getDouble("confidence"));
         f.setReason(rs.getString("reason"));
         f.setStatus(rs.getString("status"));
+        f.setActionStatus(rs.getString("action_status"));
+        f.setActionError(rs.getString("action_error"));
+        f.setActedAt(rs.getString("acted_at"));
         f.setCreatedAt(rs.getString("created_at"));
         f.setUpdatedAt(rs.getString("updated_at"));
         return f;
@@ -102,5 +105,17 @@ public class VkCommentFindingRepository {
     public int updateStatus(long id, String status) {
         return jdbc.update("UPDATE vk_comment_findings SET status=?, updated_at=? WHERE id=?",
             status, Instant.now().toString(), id);
+    }
+
+    public VkCommentFinding findById(long id) {
+        List<VkCommentFinding> found = jdbc.query("SELECT * FROM vk_comment_findings WHERE id = ?", rowMapper, id);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    /** Итог GUI-действия: done/failed + ошибка сайдкара (с DOM-дампом при промахе селекторов). */
+    public int updateAction(long id, String actionStatus, String actionError) {
+        String now = Instant.now().toString();
+        return jdbc.update("UPDATE vk_comment_findings SET action_status=?, action_error=?, acted_at=?, updated_at=? WHERE id=?",
+            actionStatus, actionError, now, now, id);
     }
 }

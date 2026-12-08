@@ -257,6 +257,9 @@ public class RuntimeConfig {
     private volatile boolean vkCommentModerationDryRun = true;
     // Comma-separated numeric VK user ids never classified as spam (admins, regulars).
     private volatile String vkCommentModerationWhitelist = "";
+    // Confidence percent (0..100) above which a spam verdict triggers the GUI action
+    // automatically — only when dry-run is off.
+    private volatile int vkCommentModerationAutoThreshold = 90;
 
     // ═══════ Persistence ═══════
 
@@ -544,7 +547,12 @@ public class RuntimeConfig {
             SettingDescriptor.of("vkCommentModerationWhitelist", "Модерация VK: белый список",
                 "Числовые ID пользователей VK через запятую (админы, постоянные участники) — их комментарии " +
                 "не классифицируются и никогда не попадают в находки.",
-                "text", null, null, vkCommentModerationWhitelist)
+                "text", null, null, vkCommentModerationWhitelist),
+
+            SettingDescriptor.of("vkCommentModerationAutoThreshold", "Модерация VK: автопорог, %",
+                "Уверенность LLM (0–100), при которой спам-находка автоматически удаляется и автор банится " +
+                "на 7 дней через GUI-сессию. Работает только когда dry-run выключен.",
+                "number", 0, 100, vkCommentModerationAutoThreshold)
         );
     }
 
@@ -621,6 +629,7 @@ public class RuntimeConfig {
                     case "vkCommentModerationEnabled" -> setVkCommentModerationEnabled(toBool(value, errors, key));
                     case "vkCommentModerationDryRun" -> setVkCommentModerationDryRun(toBool(value, errors, key));
                     case "vkCommentModerationWhitelist" -> setVkCommentModerationWhitelist(toUserIdList(value, errors, key));
+                    case "vkCommentModerationAutoThreshold" -> setVkCommentModerationAutoThreshold(toInt(value, errors, key, 0, 100));
                     default -> errors.put(key, "Неизвестный параметр: " + key);
                 }
             } catch (IllegalArgumentException e) {
@@ -688,6 +697,7 @@ public class RuntimeConfig {
         m.put("vkCommentModerationEnabled", vkCommentModerationEnabled);
         m.put("vkCommentModerationDryRun", vkCommentModerationDryRun);
         m.put("vkCommentModerationWhitelist", vkCommentModerationWhitelist);
+        m.put("vkCommentModerationAutoThreshold", vkCommentModerationAutoThreshold);
         m.put("aiBatchSize", aiBatchSize);
         m.put("pipelineEnabled", pipelineEnabled);
         m.put("cardPrescreenBatchSize", cardPrescreenBatchSize);
@@ -900,6 +910,9 @@ public class RuntimeConfig {
 
     public String getVkCommentModerationWhitelist() { return vkCommentModerationWhitelist; }
     public void setVkCommentModerationWhitelist(String v) { this.vkCommentModerationWhitelist = v; }
+
+    public int getVkCommentModerationAutoThreshold() { return vkCommentModerationAutoThreshold; }
+    public void setVkCommentModerationAutoThreshold(int v) { this.vkCommentModerationAutoThreshold = v; }
 
     public int getAiBatchSize() { return aiBatchSize; }
     public void setAiBatchSize(int v) { this.aiBatchSize = v; }

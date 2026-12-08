@@ -78,6 +78,24 @@ public class VkCommentModerationController {
         }
     }
 
+    /** POST /api/vk-comments/{id}/action — ручное GUI-действие (удалить + бан 7 дней).
+     *  Доступно независимо от dry-run: это явное решение админа по конкретной находке. */
+    @PostMapping("/{id}/action")
+    public ResponseEntity<?> action(@PathVariable long id, @RequestAttribute("currentUser") User currentUser) {
+        if (!currentUser.isAdmin()) return forbidden();
+        try {
+            var result = service.executeAction(id);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", result.ok());
+            body.put("step", result.step());
+            if (result.error() != null) body.put("error", result.error());
+            return ResponseEntity.ok(body);
+        } catch (Exception e) {
+            log.error("GUI-действие по находке {} завершилось ошибкой: {}", id, e.getMessage(), e);
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
     private ResponseEntity<?> forbidden() {
         return ResponseEntity.status(403).body(Map.of("error", "Требуются права администратора"));
     }

@@ -89,12 +89,22 @@ class VkCommentModerationControllerTest {
         int scanCalls = 0;
         int scanResult = 0;
         boolean throwOnScan = false;
-        FakeService() { super(new VkReaderClient(), null, null, new RuntimeConfig(), ""); }
+        int actionCalls = 0;
+        Long lastActionId;
+        boolean actionOk = true;
+        FakeService() { super(new VkReaderClient(), null, null, new RuntimeConfig(), new com.hh.gui.client.VkModeratorClient(), ""); }
         @Override
         public int scanAll() {
             scanCalls++;
             if (throwOnScan) throw new RuntimeException("boom");
             return scanResult;
+        }
+        @Override
+        public com.hh.gui.client.VkModeratorClient.ActionResult executeAction(long findingId) {
+            actionCalls++;
+            lastActionId = findingId;
+            return new com.hh.gui.client.VkModeratorClient.ActionResult(actionOk,
+                actionOk ? "banned_and_deleted" : "ban_menu_item", actionOk ? null : "пункт не найден", null);
         }
     }
 
@@ -222,5 +232,37 @@ class VkCommentModerationControllerTest {
         var response = assertDoesNotThrow(() -> controller.scanNow(admin()));
 
         assertEquals(500, response.getStatusCode().value());
+    }
+
+    @Test
+    void action_nonAdmin_returns403WithoutExecuting() {
+        init();
+        var response = controller.action(1, regular());
+        assertEquals(403, response.getStatusCode().value());
+        assertEquals(0, service.actionCalls);
+    }
+
+    @Test
+    void action_admin_executesAndReturnsResult() {
+        init();
+        var response = controller.action(5, admin());
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(1, service.actionCalls);
+        assertEquals(5L, service.lastActionId);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertEquals(true, body.get("ok"));
+    }
+
+    @Test
+    void action_failedSidecar_returnsOkFalseWithError() {
+        init();
+        service.actionOk = false;
+        var response = controller.action(5, admin());
+        assertEquals(200, response.getStatusCode().value());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertEquals(false, body.get("ok"));
+        assertEquals("пункт не найден", body.get("error"));
     }
 }

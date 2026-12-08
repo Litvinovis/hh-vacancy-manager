@@ -1926,16 +1926,25 @@ function vkCommentCardHtml(f) {
   const verdict = f.verdict === 'spam'
     ? `<span class="vkmod-verdict vkmod-spam">СПАМ · ${Math.round((f.confidence || 0) * 100)}%</span>`
     : '<span class="vkmod-verdict vkmod-unknown">НЕ ОПРЕДЕЛЕНО</span>';
+  const action = f.actionStatus === 'done'
+    ? '<span class="vkmod-verdict">✓ удалён + бан 7 дн</span>'
+    : f.actionStatus === 'failed'
+      ? `<span class="vkmod-verdict vkmod-spam" title="${escHtml(f.actionError || '')}">✗ действие не выполнено</span>`
+      : '';
+  const actionBtn = f.actionStatus === 'done' ? ''
+    : `<button class="act act-rej" onclick="vkCommentAction(this)">🗑 Удалить и забанить (7 дн)</button>`;
   return `
     <div class="provider-card" data-finding-id="${f.id}">
       <div class="radar-post-text">${escHtml(f.text)}</div>
       <div class="radar-meta">
         ${verdict}
+        ${action}
         <a href="${escHtml(f.authorLink)}" target="_blank" rel="noopener">Автор ↗</a>
         <a href="${escHtml(f.commentLink)}" target="_blank" rel="noopener">Комментарий в VK ↗</a>
       </div>
       ${f.reason ? `<div class="vkmod-reason">${escHtml(f.reason)}</div>` : ''}
       <div class="dacts">
+        ${actionBtn}
         <button class="act act-rej" onclick="vkCommentSetStatus(this, 'confirmed_spam')">🗑 Подтвердить спам</button>
         <button class="act act-app" onclick="vkCommentSetStatus(this, 'not_spam')">✓ Не спам</button>
       </div>
@@ -1982,6 +1991,25 @@ async function vkCommentSetStatus(btn, status) {
     card.remove();
   } catch (e) {
     toast('✗ ' + e.message, 'err');
+  }
+}
+
+async function vkCommentAction(btn) {
+  const card = btn.closest('.provider-card');
+  const id = card.dataset.findingId;
+  btn.disabled = true;
+  toast('⏳ Выполняю действие через браузерную сессию (до ~1 минуты)…', 'ok');
+  try {
+    const result = await api(`/vk-comments/${id}/action`, { method: 'POST' });
+    if (result.ok) {
+      toast('✓ Комментарий удалён, автор заблокирован на 7 дней', 'ok');
+    } else {
+      toast('✗ Действие не выполнено: ' + (result.error || result.step), 'err');
+    }
+    showVkCommentsModal();
+  } catch (e) {
+    toast('✗ ' + e.message, 'err');
+    btn.disabled = false;
   }
 }
 

@@ -123,6 +123,12 @@ public class SchemaMigrator implements ApplicationRunner {
         runIgnoringErrors("CREATE INDEX IF NOT EXISTS idx_vk_articles_topic ON vk_articles(topic_key, published_at)");
         // Дубль статьи в Telegram: pending — ждёт отправки (в т.ч. после сбоя связи), sent — ушла
         addColumnIfMissing("vk_articles", "tg_status", "TEXT DEFAULT NULL");
+        // Этап 2 модерации комментариев VK (08.12.2026): результат GUI-действия по находке.
+        // action_status: NULL — действия не было, done/failed — итог; ошибка и DOM-дамп
+        // сайдкара хранятся для разбора неудачных селекторов.
+        addColumnIfMissing("vk_comment_findings", "action_status", "TEXT DEFAULT NULL");
+        addColumnIfMissing("vk_comment_findings", "action_error", "TEXT DEFAULT NULL");
+        addColumnIfMissing("vk_comment_findings", "acted_at", "TEXT DEFAULT NULL");
         runIgnoringErrors("CREATE INDEX IF NOT EXISTS idx_searches_is_global ON searches(is_global)");
         runIgnoringErrors("CREATE INDEX IF NOT EXISTS idx_uvs_user_id ON user_vacancy_status(user_id)");
         runIgnoringErrors("CREATE INDEX IF NOT EXISTS idx_uvs_vacancy_id ON user_vacancy_status(vacancy_id)");

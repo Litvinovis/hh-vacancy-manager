@@ -1,0 +1,13 @@
+{
+  "name": "vk-moderator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GUI-модерация комментариев VK: удаление и временный бан через сохранённую сессию админа",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}
