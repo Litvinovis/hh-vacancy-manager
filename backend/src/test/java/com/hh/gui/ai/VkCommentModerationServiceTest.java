@@ -345,6 +345,22 @@ class VkCommentModerationServiceTest {
     }
 
     @Test
+    void notifyOff_autoActionStillRuns_butSilent() {
+        ActionRepo actionRepo = new ActionRepo();
+        service = new VkCommentModerationService(vk, actionRepo, analyzer, config, moderator, "1");
+        FakeNotifier notifier = new FakeNotifier();
+        service.setTelegramNotifier(notifier);
+        config.setVkCommentModerationDryRun(false);
+        config.setVkCommentModerationNotify(false);
+
+        service.processComment(100, comment(709, 42, "Казино!"));
+
+        assertEquals(1, moderator.actionCalls, "выключение уведомлений не отключает автодействие");
+        assertEquals(List.of("1:done"), actionRepo.actionUpdates);
+        assertTrue(notifier.sent.isEmpty(), "notify=false — в Telegram тихо");
+    }
+
+    @Test
     void dryRunOff_lowConfidence_noAction() {
         analyzer.verdictJson = "{\"spam\": true, \"confidence\": 0.5, \"reason\": \"сомнительно\"}";
         config.setVkCommentModerationDryRun(false);

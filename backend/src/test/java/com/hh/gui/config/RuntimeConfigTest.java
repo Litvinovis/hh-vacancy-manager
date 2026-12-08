@@ -82,7 +82,8 @@ class RuntimeConfigTest {
         assertTrue(m.containsKey("vkDigestMaxSize"));
         assertTrue(m.containsKey("vkQueueMaxAgeHours"));
         assertTrue(m.containsKey("vkSeoTime"));
-        assertEquals(46, m.size());
+        assertTrue(m.containsKey("vkCommentModerationNotify"));
+        assertEquals(47, m.size());
     }
 
     // ═══════ Descriptors ═══════
@@ -90,7 +91,7 @@ class RuntimeConfigTest {
     @Test
     void descriptorsCoversAllKeys() {
         List<RuntimeConfig.SettingDescriptor> descs = config.getDescriptors();
-        assertEquals(45, descs.size());
+        assertEquals(46, descs.size());
         Set<String> keys = new HashSet<>();
         for (var d : descs) {
             assertNotNull(d.key);

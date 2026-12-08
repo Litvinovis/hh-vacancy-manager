@@ -260,6 +260,9 @@ public class RuntimeConfig {
     // Confidence percent (0..100) above which a spam verdict triggers the GUI action
     // automatically — only when dry-run is off.
     private volatile int vkCommentModerationAutoThreshold = 90;
+    // Telegram-уведомления о КАЖДОМ автодействии модерации; выключаются не отключая
+    // сами действия (владелец попросил тишину 08.12.2026).
+    private volatile boolean vkCommentModerationNotify = true;
 
     // ═══════ Persistence ═══════
 
@@ -552,7 +555,12 @@ public class RuntimeConfig {
             SettingDescriptor.of("vkCommentModerationAutoThreshold", "Модерация VK: автопорог, %",
                 "Уверенность LLM (0–100), при которой спам-находка автоматически удаляется и автор банится " +
                 "на 7 дней через GUI-сессию. Работает только когда dry-run выключен.",
-                "number", 0, 100, vkCommentModerationAutoThreshold)
+                "number", 0, 100, vkCommentModerationAutoThreshold),
+
+            SettingDescriptor.of("vkCommentModerationNotify", "Модерация VK: уведомления",
+                "Присылать в Telegram итог каждого автодействия (успех/отказ). Не влияет на сами " +
+                "действия — только на сообщения.",
+                "boolean", null, null, vkCommentModerationNotify)
         );
     }
 
@@ -630,6 +638,7 @@ public class RuntimeConfig {
                     case "vkCommentModerationDryRun" -> setVkCommentModerationDryRun(toBool(value, errors, key));
                     case "vkCommentModerationWhitelist" -> setVkCommentModerationWhitelist(toUserIdList(value, errors, key));
                     case "vkCommentModerationAutoThreshold" -> setVkCommentModerationAutoThreshold(toInt(value, errors, key, 0, 100));
+                    case "vkCommentModerationNotify" -> setVkCommentModerationNotify(toBool(value, errors, key));
                     default -> errors.put(key, "Неизвестный параметр: " + key);
                 }
             } catch (IllegalArgumentException e) {
@@ -698,6 +707,7 @@ public class RuntimeConfig {
         m.put("vkCommentModerationDryRun", vkCommentModerationDryRun);
         m.put("vkCommentModerationWhitelist", vkCommentModerationWhitelist);
         m.put("vkCommentModerationAutoThreshold", vkCommentModerationAutoThreshold);
+        m.put("vkCommentModerationNotify", vkCommentModerationNotify);
         m.put("aiBatchSize", aiBatchSize);
         m.put("pipelineEnabled", pipelineEnabled);
         m.put("cardPrescreenBatchSize", cardPrescreenBatchSize);
@@ -913,6 +923,9 @@ public class RuntimeConfig {
 
     public int getVkCommentModerationAutoThreshold() { return vkCommentModerationAutoThreshold; }
     public void setVkCommentModerationAutoThreshold(int v) { this.vkCommentModerationAutoThreshold = v; }
+
+    public boolean isVkCommentModerationNotify() { return vkCommentModerationNotify; }
+    public void setVkCommentModerationNotify(boolean v) { this.vkCommentModerationNotify = v; }
 
     public int getAiBatchSize() { return aiBatchSize; }
     public void setAiBatchSize(int v) { this.aiBatchSize = v; }
