@@ -195,4 +195,33 @@ class VkCommentModerationServiceTest {
         Set<Long> ids = VkCommentModerationService.parseWhitelist("42, abc, 43");
         assertEquals(Set.of(42L, 43L), ids);
     }
+
+    @Test
+    void processComment_singleComment_savesFindingWithCorrectLinks() {
+        assertTrue(service.processComment(100, comment(600, 42, "Казино!")));
+
+        VkCommentFinding f = repo.saved.get(0);
+        assertEquals("wall-1_100", f.getPostId());
+        assertEquals("https://vk.com/wall-1_100?reply=600", f.getCommentLink());
+        assertEquals(VkCommentFinding.VERDICT_SPAM, f.getVerdict());
+    }
+
+    @Test
+    void processComment_knownComment_returnsFalseWithoutAi() {
+        repo.existingCommentIds.add(601L);
+        assertFalse(service.processComment(100, comment(601, 42, "дубль")));
+        assertNull(analyzer.lastPrompt);
+    }
+
+    @Test
+    void processComment_whitelistedAuthor_returnsFalse() {
+        config.setVkCommentModerationWhitelist("42");
+        assertFalse(service.processComment(100, comment(602, 42, "Казино!")));
+        assertNull(analyzer.lastPrompt);
+    }
+
+    @Test
+    void processComment_groupOwnComment_returnsFalse() {
+        assertFalse(service.processComment(100, comment(603, -1, "ответ сообщества")));
+    }
 }

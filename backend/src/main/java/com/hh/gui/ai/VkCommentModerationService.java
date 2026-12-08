@@ -64,7 +64,6 @@ public class VkCommentModerationService {
             log.warn("Модерация комментариев VK: app.vk.group-id не настроен");
             return 0;
         }
-        Set<Long> whitelist = parseWhitelist(runtimeConfig.getVkCommentModerationWhitelist());
         List<VkReaderClient.VkPost> posts = vkReaderClient.fetchWallPosts(groupId, POSTS_PER_SCAN);
         int saved = 0;
         for (VkReaderClient.VkPost post : posts) {
@@ -80,16 +79,28 @@ public class VkCommentModerationService {
                 return saved;
             }
             for (VkReaderClient.VkComment comment : vkReaderClient.fetchComments(groupId, numericPostId, COMMENTS_PER_POST)) {
-                if (comment.fromId() <= 0) continue; // комментарии самого сообщества
-                if (whitelist.contains(comment.fromId())) continue;
-                if (repo.existsByCommentId(comment.id())) continue;
-                if (comment.text() == null || comment.text().isBlank()) continue;
-                saveFinding(post, comment);
-                saved++;
+                if (processComment(numericPostId, comment)) saved++;
             }
         }
         if (saved > 0) log.info("Модерация комментариев VK: {} новых классификаций", saved);
         return saved;
+    }
+
+    /**
+     * Classifies and saves ONE comment (dedup/whitelist/blank checks inside). Shared by
+     * the scheduled scan and the Long Poll event stream (VkLongPollRunner) — a comment
+     * arriving via wall_reply_new goes through exactly the same path as a polled one.
+     * Returns true when a new finding was saved.
+     */
+    public boolean processComment(long numericPostId, VkReaderClient.VkComment comment) {
+        if (groupId == null || groupId.isBlank() || numericPostId <= 0) return false;
+        if (comment.fromId() <= 0) return false; // комментарии самого сообщества
+        if (parseWhitelist(runtimeConfig.getVkCommentModerationWhitelist()).contains(comment.fromId())) return false;
+        if (repo.existsByCommentId(comment.id())) return false;
+        if (comment.text() == null || comment.text().isBlank()) return false;
+        String postId = "wall-" + groupId + "_" + numericPostId;
+        saveFinding(postId, "https://vk.com/" + postId, comment);
+        return true;
     }
 
     /** "wall-<owner>_<id>" → id; -1 when the format is unexpected. */
@@ -119,12 +130,12 @@ public class VkCommentModerationService {
 
     /** An LLM failure leaves verdict=unknown rather than losing the comment — a human
      *  still sees it in the admin panel. Ham is saved too, purely for dedup. */
-    private void saveFinding(VkReaderClient.VkPost post, VkReaderClient.VkComment comment) {
+    private void saveFinding(String postId, String postLink, VkReaderClient.VkComment comment) {
         VkCommentFinding finding = new VkCommentFinding();
         finding.setCommentId(comment.id());
-        finding.setPostId(post.postId());
-        finding.setPostLink(post.link());
-        finding.setCommentLink(post.link() + "?reply=" + comment.id());
+        finding.setPostId(postId);
+        finding.setPostLink(postLink);
+        finding.setCommentLink(postLink + "?reply=" + comment.id());
         finding.setAuthorId(comment.fromId());
         finding.setAuthorLink("https://vk.com/id" + comment.fromId());
         finding.setText(comment.text());
