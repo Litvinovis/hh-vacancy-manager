@@ -258,7 +258,7 @@ class PipelineSchedulerTest {
         telegramMetrics = new TelegramMetrics(metricsRegistry);
         scheduler = new PipelineScheduler(pipeline, profiles, config, analyzer, searchRepo,
             freeModels, flags, schema, subscriptions, publisher, engagement, vacancyRepo, null /* vkPublishQueue */, null, null,
-            telegramMetrics, null, currencyRates, null);
+            telegramMetrics, null, currencyRates, null, null);
     }
 
     private List<TriggerTask> tasks() {
@@ -301,7 +301,8 @@ class PipelineSchedulerTest {
         // 20.09.2026: очередь VK и контент-план были смержены без своих триггеров (правка
         // планировщика не записалась), и этот тест их не поймал — число не менялось.
         // 24.10.2026: 19 → 18 — RSS-цикл (runPipeline) удалён вместе с RSS-сбором.
-        assertEquals(18, tasks().size(),
+        // 08.12.2026: 18 → 19 — скан модерации комментариев VK (runVkCommentModeration).
+        assertEquals(19, tasks().size(),
             "все триггеры должны быть зарегистрированы — молча пропавший = молча не работающая функция");
     }
 
@@ -399,7 +400,7 @@ class PipelineSchedulerTest {
     private PipelineScheduler schedulerWithRadar(FakeCommentRadarService radar) {
         return new PipelineScheduler(pipeline, profiles, config, analyzer, searchRepo,
             freeModels, flags, schema, subscriptions, publisher, engagement, vacancyRepo, null /* vkPublishQueue */, null, null,
-            telegramMetrics, null, currencyRates, radar);
+            telegramMetrics, null, currencyRates, radar, null);
     }
 
     @Test
@@ -510,7 +511,7 @@ class PipelineSchedulerTest {
             }
         };
         scheduler = new PipelineScheduler(pipeline, profiles, config, analyzer, searchRepo,
-            freeModels, flags, schema, subscriptions, publisher, engagement, throwing, null /* vkPublishQueue */, null, null, telegramMetrics, null, currencyRates, null);
+            freeModels, flags, schema, subscriptions, publisher, engagement, throwing, null /* vkPublishQueue */, null, null, telegramMetrics, null, currencyRates, null, null);
 
         assertDoesNotThrow(this::runAllTasks);
     }
@@ -636,7 +637,7 @@ class PipelineSchedulerTest {
         };
         scheduler = new PipelineScheduler(pipeline, profiles, config, analyzer, searchRepo,
             freeModels, flags, schema, subscriptions, exploding, engagement, vacancyRepo, null /* vkPublishQueue */, null, null,
-            new TelegramMetrics(new SimpleMeterRegistry()), null, currencyRates, null);
+            new TelegramMetrics(new SimpleMeterRegistry()), null, currencyRates, null, null);
 
         assertDoesNotThrow(this::runAllTasks);
     }

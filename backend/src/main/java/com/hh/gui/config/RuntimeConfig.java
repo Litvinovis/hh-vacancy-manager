@@ -249,6 +249,14 @@ public class RuntimeConfig {
     // VK search), same "no separate table for a short list" call as radarSourceChats in
     // the sibling Telegram design.
     private volatile String vkRadarSourceGroups = "";
+    // Master switch for VK comment spam moderation in OUR OWN community
+    // (PipelineScheduler.runVkCommentModeration) — off by default like vkRadarEnabled.
+    private volatile boolean vkCommentModerationEnabled = false;
+    // Dry-run: findings are only classified and shown to the admin; delete/ban actions
+    // (future GUI sidecar) stay off until the detection quality is reviewed.
+    private volatile boolean vkCommentModerationDryRun = true;
+    // Comma-separated numeric VK user ids never classified as spam (admins, regulars).
+    private volatile String vkCommentModerationWhitelist = "";
 
     // ═══════ Persistence ═══════
 
@@ -519,7 +527,24 @@ public class RuntimeConfig {
             SettingDescriptor.of("vkRadarSourceGroups", "Источники для радара VK",
                 "Числовые ID сообществ VK для сканирования (через запятую, без минуса — тот же формат, " +
                 "что ID сообщества в настройках кросс-поста). Пусто — радару нечего сканировать.",
-                "text", null, null, vkRadarSourceGroups)
+                "text", null, null, vkRadarSourceGroups),
+
+            SettingDescriptor.of("vkCommentModerationEnabled", "Модерация комментариев VK",
+                "Периодически читать комментарии под свежими постами СВОЕГО сообщества и классифицировать " +
+                "их на спам через AI. Находки — в панели «Модерация VK». Требует app.vk.group-id и " +
+                "пользовательский read-токен (VK ID).",
+                "boolean", null, null, vkCommentModerationEnabled),
+
+            SettingDescriptor.of("vkCommentModerationDryRun", "Модерация VK: dry-run",
+                "true — только детекция и ручные решения админа, ничего не удаляется и не банится. " +
+                "Автодействия (удаление комментария, бан на неделю через GUI-сессию) появятся отдельным " +
+                "этапом и будут включаться только после проверки качества детекции.",
+                "boolean", null, null, vkCommentModerationDryRun),
+
+            SettingDescriptor.of("vkCommentModerationWhitelist", "Модерация VK: белый список",
+                "Числовые ID пользователей VK через запятую (админы, постоянные участники) — их комментарии " +
+                "не классифицируются и никогда не попадают в находки.",
+                "text", null, null, vkCommentModerationWhitelist)
         );
     }
 
@@ -593,6 +618,9 @@ public class RuntimeConfig {
                     case "moderationMode" -> setModerationMode(toEnum(value, errors, key, "auto", "single", "batch"));
                     case "vkRadarEnabled" -> setVkRadarEnabled(toBool(value, errors, key));
                     case "vkRadarSourceGroups" -> setVkRadarSourceGroups(toCommunityIdList(value, errors, key));
+                    case "vkCommentModerationEnabled" -> setVkCommentModerationEnabled(toBool(value, errors, key));
+                    case "vkCommentModerationDryRun" -> setVkCommentModerationDryRun(toBool(value, errors, key));
+                    case "vkCommentModerationWhitelist" -> setVkCommentModerationWhitelist(toUserIdList(value, errors, key));
                     default -> errors.put(key, "Неизвестный параметр: " + key);
                 }
             } catch (IllegalArgumentException e) {
@@ -657,6 +685,9 @@ public class RuntimeConfig {
         m.put("vkEnabled", vkEnabled);
         m.put("vkRadarEnabled", vkRadarEnabled);
         m.put("vkRadarSourceGroups", vkRadarSourceGroups);
+        m.put("vkCommentModerationEnabled", vkCommentModerationEnabled);
+        m.put("vkCommentModerationDryRun", vkCommentModerationDryRun);
+        m.put("vkCommentModerationWhitelist", vkCommentModerationWhitelist);
         m.put("aiBatchSize", aiBatchSize);
         m.put("pipelineEnabled", pipelineEnabled);
         m.put("cardPrescreenBatchSize", cardPrescreenBatchSize);
@@ -736,6 +767,24 @@ public class RuntimeConfig {
             for (String part : trimmed.split(",")) {
                 if (!part.trim().matches("\\d+")) {
                     errors.put(key, "Ожидаются числовые ID сообществ через запятую, без минуса");
+                    throw new IllegalArgumentException(errors.get(key));
+                }
+            }
+            return trimmed;
+        }
+        errors.put(key, "Неверный тип: ожидается строка");
+        throw new IllegalArgumentException(errors.get(key));
+    }
+
+    /** Comma-separated numeric VK user ids for the moderation whitelist — same format
+     *  as toCommunityIdList, empty is valid (nobody whitelisted yet). */
+    private String toUserIdList(Object value, Map<String, String> errors, String key) {
+        if (value instanceof String s) {
+            String trimmed = s.trim();
+            if (trimmed.isEmpty()) return trimmed;
+            for (String part : trimmed.split(",")) {
+                if (!part.trim().matches("\\d+")) {
+                    errors.put(key, "Ожидаются числовые ID пользователей через запятую");
                     throw new IllegalArgumentException(errors.get(key));
                 }
             }
@@ -842,6 +891,15 @@ public class RuntimeConfig {
 
     public String getVkRadarSourceGroups() { return vkRadarSourceGroups; }
     public void setVkRadarSourceGroups(String v) { this.vkRadarSourceGroups = v; }
+
+    public boolean isVkCommentModerationEnabled() { return vkCommentModerationEnabled; }
+    public void setVkCommentModerationEnabled(boolean v) { this.vkCommentModerationEnabled = v; }
+
+    public boolean isVkCommentModerationDryRun() { return vkCommentModerationDryRun; }
+    public void setVkCommentModerationDryRun(boolean v) { this.vkCommentModerationDryRun = v; }
+
+    public String getVkCommentModerationWhitelist() { return vkCommentModerationWhitelist; }
+    public void setVkCommentModerationWhitelist(String v) { this.vkCommentModerationWhitelist = v; }
 
     public int getAiBatchSize() { return aiBatchSize; }
     public void setAiBatchSize(int v) { this.aiBatchSize = v; }

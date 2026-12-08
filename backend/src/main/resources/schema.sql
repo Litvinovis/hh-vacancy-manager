@@ -257,6 +257,28 @@ CREATE TABLE IF NOT EXISTS comment_radar_findings (
 );
 CREATE INDEX IF NOT EXISTS idx_radar_status ON comment_radar_findings(status);
 
+-- VK comment spam moderation findings in OUR OWN community (VkCommentModerationService).
+-- Dry-run phase: detection + LLM verdict + admin decision only, no delete/ban actions.
+-- Ham rows are kept for dedup so a comment never burns AI tokens twice.
+CREATE TABLE IF NOT EXISTS vk_comment_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comment_id INTEGER NOT NULL,
+    post_id TEXT NOT NULL,
+    post_link TEXT NOT NULL,
+    comment_link TEXT NOT NULL,
+    author_id INTEGER NOT NULL,
+    author_link TEXT NOT NULL,
+    text TEXT NOT NULL,
+    verdict TEXT NOT NULL DEFAULT 'unknown',
+    confidence REAL NOT NULL DEFAULT 0,
+    reason TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(comment_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vkcomment_status ON vk_comment_findings(status);
+
 CREATE INDEX IF NOT EXISTS idx_vac_hh_id ON vacancies(hh_id);
 CREATE INDEX IF NOT EXISTS idx_vac_status ON vacancies(status);
 CREATE INDEX IF NOT EXISTS idx_vac_score ON vacancies(ai_score);

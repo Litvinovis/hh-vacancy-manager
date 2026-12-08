@@ -1898,6 +1898,93 @@ async function radarSetStatus(btn, status) {
   }
 }
 
+// ═══════ VK COMMENT MODERATION (dry-run) ═══════
+// Находки классификации комментариев под постами СВОЕГО сообщества (VkCommentModerationService).
+// Режим dry-run: кнопки меняют только статус находки в БД, ничего не удаляют и не банят в VK.
+async function showVkCommentsModal() {
+  let modal = document.getElementById('vk-comments-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'vk-comments-modal';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  try {
+    const data = await api('/vk-comments/findings?status=new&limit=50');
+    renderVkCommentsModal(data.findings || []);
+  } catch (e) {
+    toast('✗ Ошибка загрузки находок модерации: ' + e.message, 'err');
+  }
+}
+
+function closeVkCommentsModal() {
+  const modal = document.getElementById('vk-comments-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function vkCommentCardHtml(f) {
+  const verdict = f.verdict === 'spam'
+    ? `<span class="vkmod-verdict vkmod-spam">СПАМ · ${Math.round((f.confidence || 0) * 100)}%</span>`
+    : '<span class="vkmod-verdict vkmod-unknown">НЕ ОПРЕДЕЛЕНО</span>';
+  return `
+    <div class="provider-card" data-finding-id="${f.id}">
+      <div class="radar-post-text">${escHtml(f.text)}</div>
+      <div class="radar-meta">
+        ${verdict}
+        <a href="${escHtml(f.authorLink)}" target="_blank" rel="noopener">Автор ↗</a>
+        <a href="${escHtml(f.commentLink)}" target="_blank" rel="noopener">Комментарий в VK ↗</a>
+      </div>
+      ${f.reason ? `<div class="vkmod-reason">${escHtml(f.reason)}</div>` : ''}
+      <div class="dacts">
+        <button class="act act-rej" onclick="vkCommentSetStatus(this, 'confirmed_spam')">🗑 Подтвердить спам</button>
+        <button class="act act-app" onclick="vkCommentSetStatus(this, 'not_spam')">✓ Не спам</button>
+      </div>
+    </div>`;
+}
+
+function renderVkCommentsModal(findings) {
+  const modal = document.getElementById('vk-comments-modal');
+  const cards = findings.length
+    ? findings.map(vkCommentCardHtml).join('')
+    : '<p class="muted">Новых находок нет.</p>';
+
+  modal.innerHTML = `
+    <div class="modal-box modal-box-wide">
+      <div class="modal-head"><h3>💬 Модерация комментариев — VK</h3><button class="modal-x" onclick="closeVkCommentsModal()">✕</button></div>
+      <div class="modal-body">
+        <p class="muted">Режим dry-run: решения только сохраняются, удаление и бан не выполняются.</p>
+        <div class="providers-list">${cards}</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeVkCommentsModal()">Закрыть</button>
+        <button class="btn btn-prim" onclick="vkCommentsScanNow()">🔍 Сканировать сейчас</button>
+      </div>
+    </div>`;
+  modal.style.display = 'flex';
+}
+
+async function vkCommentsScanNow() {
+  try {
+    const result = await api('/vk-comments/scan-now', { method: 'POST' });
+    toast(`✓ Скан завершён — новых классификаций: ${result.saved}`, 'ok');
+    showVkCommentsModal();
+  } catch (e) {
+    toast('✗ ' + e.message, 'err');
+  }
+}
+
+async function vkCommentSetStatus(btn, status) {
+  const card = btn.closest('.provider-card');
+  const id = card.dataset.findingId;
+  try {
+    await api(`/vk-comments/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+    toast(status === 'confirmed_spam' ? '✓ Отмечено как спам' : '✓ Отмечено как не спам', 'ok');
+    card.remove();
+  } catch (e) {
+    toast('✗ ' + e.message, 'err');
+  }
+}
+
 // ═══════ MOBILE SIDEBAR ═══════
 // На узких экранах сайдбар раньше просто скрывался (display:none) — на телефоне
 // не было ни статусных фильтров, ни кнопок запуска. Теперь он выезжает по ☰.
@@ -1971,6 +2058,7 @@ function applyCurrentUser(user) {
   }
   document.getElementById('btn-admin')?.classList.toggle('hidden', user.role !== 'admin');
   document.getElementById('btn-radar')?.classList.toggle('hidden', user.role !== 'admin');
+  document.getElementById('btn-vk-comments')?.classList.toggle('hidden', user.role !== 'admin');
   document.getElementById('btn-settings')?.classList.toggle('hidden', user.role !== 'admin');
   // Переключение уведомлений — admin-only на бэкенде (POST /settings/notifications
   // отвечает 403); обычному пользователю кнопка давала только ошибку.

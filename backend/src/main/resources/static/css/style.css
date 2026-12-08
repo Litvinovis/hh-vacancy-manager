@@ -512,6 +512,10 @@ a { color: inherit; }
 .radar-meta a { color: var(--accent); }
 .radar-keyword { color: var(--muted); }
 .radar-draft { width: calc(100% - 28px); margin: 0 14px 10px; }
+.vkmod-verdict { font-weight: 600; }
+.vkmod-spam { color: var(--danger, #d9534f); }
+.vkmod-unknown { color: var(--muted); }
+.vkmod-reason { color: var(--muted); font-size: 12px; padding: 0 14px 8px; }
 .provider-card .dacts { padding: 0 14px 14px; margin-bottom: 0; }
 .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .admin-table th { text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 8px 10px; border-bottom: 1px solid var(--rule); }

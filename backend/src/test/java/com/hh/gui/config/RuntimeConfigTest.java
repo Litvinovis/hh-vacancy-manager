@@ -73,12 +73,15 @@ class RuntimeConfigTest {
         assertTrue(m.containsKey("vkEnabled"));
         assertTrue(m.containsKey("vkRadarEnabled"));
         assertTrue(m.containsKey("vkRadarSourceGroups"));
+        assertTrue(m.containsKey("vkCommentModerationEnabled"));
+        assertTrue(m.containsKey("vkCommentModerationDryRun"));
+        assertTrue(m.containsKey("vkCommentModerationWhitelist"));
         assertTrue(m.containsKey("scrapeMaxPerRun"));
         assertTrue(m.containsKey("channelMinScore"));
         assertTrue(m.containsKey("vkDigestMaxSize"));
         assertTrue(m.containsKey("vkQueueMaxAgeHours"));
         assertTrue(m.containsKey("vkSeoTime"));
-        assertEquals(42, m.size());
+        assertEquals(45, m.size());
     }
 
     // ═══════ Descriptors ═══════
@@ -86,7 +89,7 @@ class RuntimeConfigTest {
     @Test
     void descriptorsCoversAllKeys() {
         List<RuntimeConfig.SettingDescriptor> descs = config.getDescriptors();
-        assertEquals(41, descs.size());
+        assertEquals(44, descs.size());
         Set<String> keys = new HashSet<>();
         for (var d : descs) {
             assertNotNull(d.key);
@@ -241,6 +244,32 @@ class RuntimeConfigTest {
         Map<String, String> errors = config.apply(updates);
         assertTrue(errors.isEmpty());
         assertTrue(config.isVkRadarEnabled());
+    }
+
+    @Test
+    void applyVkCommentModerationDefaults_dryRunOn() {
+        assertTrue(config.isVkCommentModerationDryRun(), "dry-run должен быть включён по умолчанию");
+        assertFalse(config.isVkCommentModerationEnabled());
+        Map<String, Object> updates = Map.of("vkCommentModerationEnabled", true);
+        Map<String, String> errors = config.apply(updates);
+        assertTrue(errors.isEmpty());
+        assertTrue(config.isVkCommentModerationEnabled());
+        assertTrue(config.isVkCommentModerationDryRun(), "включение модерации не должно снимать dry-run");
+    }
+
+    @Test
+    void applyValidVkCommentModerationWhitelist() {
+        Map<String, Object> updates = Map.of("vkCommentModerationWhitelist", "42, 43");
+        Map<String, String> errors = config.apply(updates);
+        assertTrue(errors.isEmpty());
+        assertEquals("42, 43", config.getVkCommentModerationWhitelist());
+    }
+
+    @Test
+    void applyRejectsVkCommentModerationWhitelistNonNumeric() {
+        Map<String, Object> updates = Map.of("vkCommentModerationWhitelist", "durov");
+        Map<String, String> errors = config.apply(updates);
+        assertTrue(errors.containsKey("vkCommentModerationWhitelist"));
     }
 
     @Test

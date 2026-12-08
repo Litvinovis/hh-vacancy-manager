@@ -47,6 +47,10 @@ public class VkReaderClient {
      *  @param link    https://vk.com/<postId>, ready to open directly. */
     public record VkPost(String postId, String text, long date, String link) {}
 
+    /** A comment (or a threaded reply) under a post. fromId <= 0 means the community
+     *  itself posted it — moderation skips those. */
+    public record VkComment(long id, long fromId, String text, long date, long postId) {}
+
     private String readToken() {
         if (vkIdTokens != null) {
             var live = vkIdTokens.accessToken();
@@ -95,6 +99,83 @@ public class VkReaderClient {
             log.error("Не удалось прочитать стену VK-сообщества {}: {}", communityId, e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * Fetches up to {@code count} newest comments (plus threaded replies) under one post
+     * of a community. Same best-effort contract as fetchWallPosts: empty list on missing
+     * config, transport failure or VK API error — one unreachable post must not abort a
+     * moderation scan. Uses the same personal read token: wall.getComments is unavailable
+     * with group auth (error 27, verified live 08.12.2026).
+     */
+    public List<VkComment> fetchComments(String communityId, long postId, int count) {
+        String token = readToken();
+        if (token == null) {
+            log.warn("VK personal read token не настроен — модерация комментариев не может читать стену");
+            return List.of();
+        }
+        try {
+            String url = apiBaseUrl + "/method/wall.getComments?owner_id=" + URLEncoder.encode("-" + communityId, StandardCharsets.UTF_8)
+                + "&post_id=" + postId
+                + "&count=" + count
+                + "&sort=desc"
+                + "&need_likes=0"
+                + "&thread_items_count=5"
+                + "&access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)
+                + "&v=" + URLEncoder.encode(apiVersion, StandardCharsets.UTF_8);
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+
+            int code = conn.getResponseCode();
+            String body = HttpUtil.readBody(conn, code);
+            if (code != 200) {
+                log.error("Ошибка VK API {} при чтении комментариев поста {}_{}: {}", code, communityId, postId, body);
+                return List.of();
+            }
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> json = mapper.readValue(body, Map.class);
+            if (json.containsKey("error")) {
+                log.error("VK API вернул ошибку при чтении комментариев поста {}_{}: {}", communityId, postId, body);
+                return List.of();
+            }
+            return parseComments(json, postId);
+        } catch (Exception e) {
+            log.error("Не удалось прочитать комментарии поста {}_{}: {}", communityId, postId, e.getMessage());
+            return List.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<VkComment> parseComments(Map<String, Object> json, long postId) {
+        Object responseObj = json.get("response");
+        if (!(responseObj instanceof Map)) return List.of();
+        Object itemsObj = ((Map<String, Object>) responseObj).get("items");
+        if (!(itemsObj instanceof List)) return List.of();
+
+        List<VkComment> comments = new ArrayList<>();
+        for (Object raw : (List<Object>) itemsObj) {
+            if (!(raw instanceof Map<?, ?> item)) continue;
+            addComment(comments, item, postId);
+            // Ответы в ветках — спам там встречается не реже, чем под самим постом.
+            if (item.get("thread") instanceof Map<?, ?> thread
+                    && thread.get("items") instanceof List<?> replies) {
+                for (Object reply : replies) {
+                    if (reply instanceof Map<?, ?> replyItem) addComment(comments, replyItem, postId);
+                }
+            }
+        }
+        return comments;
+    }
+
+    private void addComment(List<VkComment> comments, Map<?, ?> item, long postId) {
+        if (!(item.get("id") instanceof Number idVal)) return;
+        long fromId = item.get("from_id") instanceof Number n ? n.longValue() : 0L;
+        String text = item.get("text") instanceof String s ? s : "";
+        long date = item.get("date") instanceof Number n ? n.longValue() : 0L;
+        comments.add(new VkComment(idVal.longValue(), fromId, text, date, postId));
     }
 
     @SuppressWarnings("unchecked")
