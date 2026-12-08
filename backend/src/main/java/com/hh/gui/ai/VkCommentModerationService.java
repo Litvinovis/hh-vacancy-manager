@@ -122,7 +122,7 @@ public class VkCommentModerationService {
     void setTelegramNotifier(com.hh.gui.service.TelegramNotifier notifier) { this.telegramNotifier = notifier; }
 
     private void notifyAutoAction(VkCommentFinding finding, com.hh.gui.client.VkModeratorClient.ActionResult result) {
-        if (telegramNotifier == null) return;
+        if (telegramNotifier == null || !runtimeConfig.isVkCommentModerationNotify()) return;
         String excerpt = finding.getText() == null ? "" : finding.getText().replaceAll("\\s+", " ").trim();
         if (excerpt.length() > 120) excerpt = excerpt.substring(0, 120) + "…";
         String message = result.ok()
