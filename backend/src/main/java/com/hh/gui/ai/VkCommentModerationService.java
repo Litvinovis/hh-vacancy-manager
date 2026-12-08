@@ -43,6 +43,10 @@ public class VkCommentModerationService {
     private final com.hh.gui.client.VkModeratorClient moderatorClient;
     private final String groupId;
     private final tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+    /** Владелец не пользуется панелью — итог каждого АВТОдействия дублируется в Telegram.
+     *  required=false: юнит-тесты строят сервис без контекста Spring. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hh.gui.service.TelegramNotifier telegramNotifier;
 
     public VkCommentModerationService(VkReaderClient vkReaderClient, VkCommentFindingRepository repo,
                                        VacancyAiAnalyzer analyzer, RuntimeConfig runtimeConfig,
@@ -108,9 +112,29 @@ public class VkCommentModerationService {
         if (!runtimeConfig.isVkCommentModerationDryRun()
                 && VkCommentFinding.VERDICT_SPAM.equals(finding.getVerdict())
                 && finding.getConfidence() * 100 >= runtimeConfig.getVkCommentModerationAutoThreshold()) {
-            executeAction(finding.getId());
+            var result = executeAction(finding.getId());
+            notifyAutoAction(finding, result);
         }
         return true;
+    }
+
+    /** Setter for the optional notifier (package-private: юнит-тесты без Spring-контекста). */
+    void setTelegramNotifier(com.hh.gui.service.TelegramNotifier notifier) { this.telegramNotifier = notifier; }
+
+    private void notifyAutoAction(VkCommentFinding finding, com.hh.gui.client.VkModeratorClient.ActionResult result) {
+        if (telegramNotifier == null) return;
+        String excerpt = finding.getText() == null ? "" : finding.getText().replaceAll("\\s+", " ").trim();
+        if (excerpt.length() > 120) excerpt = excerpt.substring(0, 120) + "…";
+        String message = result.ok()
+            ? "🛡 VK: спам-комментарий удалён, автор забанен на 7 дней\n" + finding.getCommentLink() + "\n«" + excerpt + "»"
+            : "⚠️ VK: автодействие не удалось (" + result.step() + "): "
+                + (result.error() == null ? "?" : result.error().split("\n", 2)[0]) + "\n" + finding.getCommentLink()
+                + "\n«" + excerpt + "»";
+        try {
+            telegramNotifier.send(message);
+        } catch (Exception e) {
+            log.warn("Не удалось отправить уведомление о автодействии VK: {}", e.getMessage());
+        }
     }
 
     /**
