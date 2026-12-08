@@ -82,6 +82,7 @@ public class PipelineScheduler implements SchedulingConfigurer {
     private final ModerationService moderationService;
     private final com.hh.gui.client.CurrencyRateService currencyRateService;
     private final CommentRadarService commentRadarService;
+    private final com.hh.gui.ai.VkCommentModerationService vkCommentModerationService;
 
     // How often to check for approved vacancies whose delayed_publish_at has arrived
     // (see ChannelPublisher.publishDueDelayed). A 5-minute delay needs a check
@@ -142,6 +143,7 @@ public class PipelineScheduler implements SchedulingConfigurer {
     // personal token, not the app's own group token; see CommentRadarService's javadoc
     // and the plan's Risks section for why this stays infrequent and read-only.
     private static final Duration VK_RADAR_SCAN_INTERVAL = Duration.ofHours(5);
+    private static final Duration VK_COMMENT_MODERATION_INTERVAL = Duration.ofMinutes(5);
     // Подпитка очереди канала раз в час; размер порции зависит от хвоста одобренных
     // (см. VacancyPipelineService.topUpChannelQueue) — ровный поток вместо залпа после прогона поиска.
     private static final Duration CHANNEL_TOP_UP_INTERVAL = Duration.ofHours(1);
@@ -156,7 +158,8 @@ public class PipelineScheduler implements SchedulingConfigurer {
                               com.hh.gui.content.ArticleGenerator articleGenerator,
                               TelegramMetrics telegramMetrics, ModerationService moderationService,
                               com.hh.gui.client.CurrencyRateService currencyRateService,
-                              CommentRadarService commentRadarService) {
+                              CommentRadarService commentRadarService,
+                              com.hh.gui.ai.VkCommentModerationService vkCommentModerationService) {
         this.pipelineService = pipelineService;
         this.profileFactory = profileFactory;
         this.runtimeConfig = runtimeConfig;
@@ -176,6 +179,7 @@ public class PipelineScheduler implements SchedulingConfigurer {
         this.moderationService = moderationService;
         this.currencyRateService = currencyRateService;
         this.commentRadarService = commentRadarService;
+        this.vkCommentModerationService = vkCommentModerationService;
     }
 
     @Override
@@ -222,6 +226,20 @@ public class PipelineScheduler implements SchedulingConfigurer {
         PeriodicTrigger topUpTrigger = new PeriodicTrigger(CHANNEL_TOP_UP_INTERVAL);
         topUpTrigger.setInitialDelay(CHANNEL_TOP_UP_INITIAL_DELAY);
         registrar.addTriggerTask(this::runChannelQueueTopUp, topUpTrigger);
+        // Новый триггер — в самом конце, чтобы не сдвинуть позиции старых (см. комментарий
+        // про тесты планировщика выше). Спам в комментариях появляется в течение дня,
+        // 5 минут — достаточно оперативно и не чаще, чем нужно read-токену.
+        registrar.addTriggerTask(this::runVkCommentModeration, new PeriodicTrigger(VK_COMMENT_MODERATION_INTERVAL));
+    }
+
+    private void runVkCommentModeration() {
+        if (schemaNotReady() || !runtimeConfig.isVkCommentModerationEnabled()) return;
+        try {
+            int saved = vkCommentModerationService.scanAll();
+            if (saved > 0) log.info("Модерация комментариев VK: {} новых находок", saved);
+        } catch (Exception e) {
+            log.error("Скан модерации комментариев VK завершился ошибкой: {}", e.getMessage(), e);
+        }
     }
 
     private void runChannelQueueTopUp() {
