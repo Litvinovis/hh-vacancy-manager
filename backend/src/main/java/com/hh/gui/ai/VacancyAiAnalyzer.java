@@ -1025,8 +1025,14 @@ public class VacancyAiAnalyzer {
         // То же самое для Gemini, но своим параметром: у моделей 3.x «мышление» включено
         // по умолчанию и съедает весь бюджет ответа — с max_tokens=30 приходит пустой
         // content при completion_tokens=5 и total_tokens=190 (замерено 20.09.2026).
+        //
+        // Уровень — "minimal", не "none": Google перестал принимать "none" на OpenAI-совместимом
+        // эндпоинте и отвечает 400 INVALID_ARGUMENT (живой замер 15.12.2026 на боевом ключе).
+        // Инцидент 10–12.12.2026: когда openrouter волной блокировался щитом, фолбэк уходил на
+        // Gemini и каждый его вызов падал с этим 400 — резервный провайдер был фактически мёртв.
+        // "minimal" принимается и тоже не даёт мышлению сожрать бюджет (completion=7, content есть).
         if (url != null && url.contains("generativelanguage.googleapis.com")) {
-            requestBody.put("reasoning_effort", "none");
+            requestBody.put("reasoning_effort", "minimal");
         }
         byte[] payload = mapper.writeValueAsBytes(requestBody);
 
