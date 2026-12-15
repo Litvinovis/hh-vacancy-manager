@@ -25,6 +25,23 @@ const TOKEN_FILE = env.VK_ID_TOKEN_FILE || '/opt/hh-gui/data/vk-id-token.json';
 const SESSION_DIR = env.VK_SESSION_DIR || '/opt/hh-gui/vk-session';
 const SCOPE = env.VK_TOKEN_SCOPE || 'photos,wall';
 const PLAYWRIGHT = env.PLAYWRIGHT_MODULE || path.join(__dirname, 'node_modules', 'playwright');
+// Попытки в рамках одного запуска: см. комментарий в основном блоке.
+const ATTEMPTS = Number(env.VK_TOKEN_ATTEMPTS || 3);
+const RETRY_PAUSE_MS = Number(env.VK_TOKEN_RETRY_PAUSE_MS || 40000);
+
+// Одинаковый текст алерта на разные поломки плох: при ложной тревоге 15.12.2026
+// владелец получил требование «нужен повторный вход», которого не требовалось.
+// Форма входа — единственное, что правда означает разлогин.
+function diagnose(text) {
+  const t = (text || '').toLowerCase();
+  if (t.includes('временно недоступен') || t.includes('повторите попытку') || t.includes('попробуйте позже'))
+    return 'Похоже на временный сбой VK (страница «сервер временно недоступен») — сессию это не трогает, '
+      + 'следующий запуск таймера (03:20/15:20) обновит сам; перелогин нужен, только если алерты повторятся.';
+  if (t.includes('войти') || t.includes('номер телефона') || t.includes('пароль'))
+    return 'Браузерная сессия разлогинена — нужен повторный вход (scripts/vk-id-auth.py).';
+  return 'Признаков формы входа не видно, но и токен не выдан — сверь снимок; если это не разлогин, '
+    + 'следующий запуск таймера обновит сам.';
+}
 
 function readEnv(file) {
   const out = {};
@@ -84,20 +101,31 @@ function writeTokenFile(token, expiresIn, userId) {
       client_id: CLIENT_ID, display: 'page', redirect_uri: 'https://oauth.vk.com/blank.html',
       scope: SCOPE, response_type: 'token', v: '5.199',
     }).toString();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    // Уже одобренному приложению VK сразу отдаёт redirect с токеном во фрагменте.
-    // Если вместо этого открылась форма входа — сессия умерла, нужен повторный вход.
-    await page.waitForURL(/blank\.html#access_token=/, { timeout: 30000 }).catch(() => {});
-    const frag = new URL(page.url()).hash.replace(/^#/, '');
-    const params = new URLSearchParams(frag);
-    const token = params.get('access_token');
+    // Уже одобренному приложению VK сразу отдаёт redirect с токеном во фрагменте;
+    // без редиректа остаются параметры ошибки/страницы из адресной строки.
+    async function attempt() {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForURL(/blank\.html#access_token=/, { timeout: 30000 }).catch(() => {});
+      return new URLSearchParams(new URL(page.url()).hash.replace(/^#/, ''));
+    }
+    // «Сервер временно недоступен» висит у VK минуты и проходит сам, не трогая сессию.
+    // Одиночная неудача раньше всегда объявлялась разлогином — ложная тревога 15.12.2026
+    // 03:23: тот же профиль выдал токен при повторе через несколько часов без перелогина.
+    // Поэтому повторяем прямо здесь; бюджет повторов учтён в TimeoutStartSec юнита.
+    let params = null, token = null;
+    for (let i = 1; i <= ATTEMPTS; i++) {
+      params = await attempt();
+      token = params.get('access_token');
+      if (token || i === ATTEMPTS) break;
+      await new Promise(r => setTimeout(r, RETRY_PAUSE_MS));
+    }
     if (!token) {
       const text = (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
       const shot = path.join(path.dirname(TOKEN_FILE), 'vk-token-refresh-fail.png');
       await page.screenshot({ path: shot }).catch(() => {});
-      console.error('токен не получен; url=' + page.url().replace(/access_token=[^&]+/, 'access_token=…') + ' text=' + text);
-      await alert('⚠️ VK: не удалось обновить пользовательский токен — браузерная сессия, похоже, разлогинилась. '
-        + 'Карточки к постам и чтение стены отвалятся, когда истечёт текущий токен. Нужен повторный вход (см. ' + shot + ').');
+      console.error('токен не получен после ' + ATTEMPTS + ' попыток; url=' + page.url().replace(/access_token=[^&]+/, 'access_token=…') + ' text=' + text);
+      await alert('⚠️ VK: не удалось обновить пользовательский токен (' + ATTEMPTS + ' попыток подряд). '
+        + diagnose(text) + ' Карточки к постам и чтение стены отвалятся, когда истечёт текущий токен. Снимок: ' + shot);
       exitCode = 1;
     } else {
       const who = await getJson(`https://api.vk.com/method/users.get?v=5.199&access_token=${encodeURIComponent(token)}`);
