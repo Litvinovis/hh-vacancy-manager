@@ -4,8 +4,8 @@
  * GUI-sidecar модерации комментариев VK: удаление комментария и временный бан автора
  * через веб-интерфейс от имени админа сообщества.
  *
- * Зачем GUI, а не API: write-методы VK (wall.deleteComment, groups.banUser) заблокированы
- * для этого приложения (non-standalone user token → error 15; group token → error 27,
+ * Зачем GUI, а не API: VK write-методы (wall.deleteComment, groups.banUser) для этого
+ * приложения заблокированы (non-standalone user token → error 15; group token → error 27,
  * перепроверено 08.12.2026 после расширения прав ключа). Веб-интерфейс работает с
  * полными правами админа независимо от статуса приложения.
  *
@@ -14,10 +14,19 @@
  * ходит туда раз в 12 часов. Браузер запускается на каждое действие и закрывается
  * после; при занятом профиле — несколько попыток с паузой.
  *
- * Вёрстка VK — CSS-модули с хэш-суффиксами (CommentsContainer__container--xtzJs и т.п.),
- * поэтому опора на стабильное: id блока комментария "-<owner>_<commentId>", role/текст
- * пунктов меню. При неудаче возвращается DOM-дамп меню/диалога — по нему селекторы
- * чинятся без гадания.
+ * Вёрстка VK — CSS-модули с хэш-суффиксами, поэтому опора на стабильное. Живой замер
+ * 15.12.2026 на реальном спаме (комментарий 3011 поста 2526) показал:
+ * - id блока комментария — «<id автора>_<id комментария>», а НЕ «-<id группы>_<cid>»:
+ *   для юзерских комментариев это положительный id автора (именно им первый бой
+ *   и падал — waitFor 20 с на несуществующий селектор, находки 1–2);
+ * - действия «Пожаловаться»/«Удалить» — inline-кнопки блока, никакого меню «ещё» нет;
+ * - «Удалить» срабатывает мгновенно, окна подтверждения у этого вида нет;
+ * - диалог «Пожаловаться» наполняется асинхронно: сразу после клика в DOM только
+ *   скорлупа с кнопкой «Закрыть», содержимое появляется позже.
+ * Бан идёт через этот диалог (у группы прав на write-API нет, а в репорте админа
+ * сообщества есть блокировка в сообществе). Если VK поменяет вёрстку — действия
+ * валятся на первом не найденном контроле и уносят в ответ DOM-дамп, им же и
+ * починяются (см. VkCommentModerationService.executeAction: dom пишется в аудит).
  */
 
 const http = require('http');
@@ -26,7 +35,9 @@ const { chromium } = require('playwright');
 const PORT = parseInt(process.env.VK_MODERATOR_PORT || '8097', 10);
 const HOST = process.env.VK_MODERATOR_HOST || '127.0.0.1';
 const PROFILE_DIR = process.env.VK_SESSION_DIR || '/opt/hh-gui/vk-session';
-const ACTION_TIMEOUT_MS = parseInt(process.env.VK_MODERATOR_TIMEOUT_MS || '90000', 10);
+// delete_and_ban = два открывания страницы + диалог + проверки; в 90 с Worst-case не
+// влезал бы, в 120 влезает с запасом (боевой клиент ждёт ответа 150 с).
+const ACTION_TIMEOUT_MS = parseInt(process.env.VK_MODERATOR_TIMEOUT_MS || '120000', 10);
 const LOCK_RETRIES = 4;
 const LOCK_RETRY_PAUSE_MS = 8000;
 
@@ -80,6 +91,14 @@ async function dumpOverlays(page) {
   }).catch(() => '');
 }
 
+/** HTML блока комментария — при сбое inline-кнопки меню/диалога в дампе нет, а блок есть. */
+async function blockHtml(page, sel) {
+  return page.evaluate((s) => {
+    const b = document.querySelector(s);
+    return b ? b.outerHTML.slice(0, 6000) : '(блок не найден в DOM)';
+  }, sel).catch(() => '');
+}
+
 /** Клик по пункту с текстом внутри контейнера (меню/диалог). */
 async function clickByText(page, scopeSelector, textRe) {
   const handle = await page.evaluateHandle(({ scopeSelector, src, flags }) => {
@@ -107,107 +126,178 @@ async function clickByText(page, scopeSelector, textRe) {
 const MENU_SCOPE = '[role=menu], [class*=Popover], [class*=Dropdown], [class*=ActionSheet]';
 const DIALOG_SCOPE = '[role=dialog], [class*=Modal]';
 
-async function openCommentMenu(page, groupId, postId, commentId) {
-  await page.goto(`https://vk.com/wall-${groupId}_${postId}?reply=${commentId}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  const block = page.locator(`[id="-${groupId}_${commentId}"]`).first();
-  await block.waitFor({ state: 'visible', timeout: 20000 });
-  await block.scrollIntoViewIfNeeded();
-  await block.hover();
-  await page.waitForTimeout(700);
-  // Кнопка «ещё/действия»: aria/title с подсказкой либо последняя icon-only кнопка блока.
-  const moreBtn = await page.evaluateHandle(({ gid, cid }) => {
-    const b = document.getElementById(`-${gid}_${cid}`);
-    if (!b) return null;
-    const btns = [...b.querySelectorAll('button, [role=button]')];
-    const byHint = btns.find(x => /ещё|еще|действия|more|options/i.test(
-      (x.getAttribute('aria-label') || '') + ' ' + (x.getAttribute('title') || '')));
-    if (byHint) return byHint;
-    const iconOnly = btns.filter(x => !(x.textContent || '').trim());
-    return iconOnly.length ? iconOnly[iconOnly.length - 1] : null;
-  }, { gid: groupId, cid: commentId });
-  const moreEl = moreBtn.asElement();
-  if (!moreEl) throw new Error('не найдена кнопка меню комментария');
-  await moreEl.click();
-  await page.waitForTimeout(900);
+/**
+ * Открывает пост с анкором на комментарий и дожимает блок до видимого.
+ * authorId — из комментария (положительный id юзера; у групповых — отрицательный),
+ * в DOM это буквально id блока. Повтор через свежий goto: VK иногда отдаёт страницу,
+ * где тред под анкором ещё не развёрнут. true — блок на экране; false — комментария
+ * на стене нет (уже удалён автором/фильтром VK — случай находки 2 от 14.12.2026).
+ */
+async function ensureCommentVisible(page, authorId, groupId, postId, commentId) {
+  const sel = `[id="${authorId}_${commentId}"]`;
+  for (let round = 0; round < 2; round++) {
+    await page.goto(`https://vk.com/wall-${groupId}_${postId}?reply=${commentId}`,
+      { waitUntil: 'domcontentloaded', timeout: 30000 });
+    try {
+      await page.waitForSelector(sel, { state: 'visible', timeout: 15000 });
+      await page.evaluate((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), sel).catch(() => {});
+      return true;
+    } catch {
+      // нет блока — одна пересадка на свежую загрузку, потом считаем его отсутствующим
+    }
+  }
+  return false;
 }
 
-async function deleteComment(page, groupId, postId, commentId) {
-  await openCommentMenu(page, groupId, postId, commentId);
-  const clicked = await clickByText(page, MENU_SCOPE, /удалить/i);
-  if (!clicked) {
-    const dom = await dumpOverlays(page);
-    return { ok: false, step: 'delete_menu_item', error: 'пункт «Удалить» не найден в меню', dom };
+/** Клик по inline-кнопке блока комментария (в замеренном виде это «Удалить»/«Пожаловаться»). */
+async function clickBlockButton(page, sel, textRe) {
+  return page.evaluate(({ s, src }) => {
+    const b = document.querySelector(s);
+    if (!b) return false;
+    const re = new RegExp(src, 'i');
+    const btn = [...b.querySelectorAll('button,[role=button]')].find(x => re.test((x.textContent || '').trim()));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  }, { s: sel, src: textRe.source });
+}
+
+/**
+ * Ждёт не скорлупу диалога, а его содержимое: сразу после клика «Пожаловаться» в DOM
+ * только кнопка «Закрыть», причины подгружаются (замер 15.12.2026).
+ */
+async function waitDialogContent(page, textRe, timeoutMs = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const ready = await page.evaluate(({ scope, src }) => {
+      const re = new RegExp(src, 'i');
+      return [...document.querySelectorAll(scope)].some(d => d.offsetParent !== null && re.test(d.innerText || ''));
+    }, { scope: DIALOG_SCOPE, src: textRe.source }).catch(() => false);
+    if (ready) return true;
+    await page.waitForTimeout(500);
   }
-  await page.waitForTimeout(900);
-  // Подтверждение может быть диалогом, а может — сразу удалением.
-  const confirmed = await clickByText(page, DIALOG_SCOPE, /^(удалить|да|подтвердить)$/i);
-  if (confirmed) await page.waitForTimeout(1200);
-  const gone = await page.evaluate(({ gid, cid }) => !document.getElementById(`-${gid}_${cid}`), { gid: groupId, cid: commentId });
+  return false;
+}
+
+async function deleteComment(page, authorId, groupId, postId, commentId) {
+  const sel = `[id="${authorId}_${commentId}"]`;
+  if (!await ensureCommentVisible(page, authorId, groupId, postId, commentId)) {
+    return { ok: true, step: 'already_deleted' };
+  }
+  if (!await clickBlockButton(page, sel, /удалить/i)) {
+    return { ok: false, step: 'delete_button', error: 'inline-кнопка «Удалить» не найдена в блоке комментария', dom: await blockHtml(page, sel) };
+  }
+  await page.waitForTimeout(1000);
+  // В замеренном виде подтверждения нет и блок исчезает сразу; если VK вернёт диалог
+  // подтверждения в другом layout — жмём и его (без диалога клик молча ничего не делает).
+  await clickByText(page, DIALOG_SCOPE, /^(удалить|да|подтвердить)$/i).catch(() => false);
+  const gone = await page.waitForFunction((s) => !document.querySelector(s), sel, { timeout: 10000 })
+    .then(() => true).catch(() => false);
   if (!gone) {
-    const dom = await dumpOverlays(page);
-    return { ok: false, step: 'delete_confirm', error: 'комментарий остался после удаления', dom };
+    return { ok: false, step: 'delete_verify', error: 'комментарий остался на стене после удаления', dom: await dumpOverlays(page) };
   }
   return { ok: true, step: 'deleted' };
 }
 
-async function banUser(page, groupId, postId, commentId, banDays) {
-  await openCommentMenu(page, groupId, postId, commentId);
-  const clicked = await clickByText(page, MENU_SCOPE, /заблокировать/i);
-  if (!clicked) {
-    const dom = await dumpOverlays(page);
-    return { ok: false, step: 'ban_menu_item', error: 'пункт «Заблокировать» не найден в меню комментария', dom };
+/**
+ * Бан в сообщество через диалог «Пожаловаться»: причина, тумблер блокировки, срок,
+ * подтверждение. Каждый контроль ищется строго внутри видимого диалога; на первом
+ * ненайденном — выход БЕЗ кликов дальше и с DOM-дампом, чтобы недокалиброванный
+ * селектор не превратился в случайную жалобу VK вместо бана.
+ */
+async function banUser(page, authorId, groupId, postId, commentId, banDays) {
+  const sel = `[id="${authorId}_${commentId}"]`;
+  if (!await ensureCommentVisible(page, authorId, groupId, postId, commentId)) {
+    return { ok: false, step: 'ban_comment_absent', error: 'комментария нет на стене — бан через репорт недоступен, нужен другой путь (id автора: ' + authorId + ')' };
   }
-  await page.waitForTimeout(1200);
-  // Срок: select с опцией «неделя» либо кликабельный пункт «Неделя»/«7 дней».
+  if (!await clickBlockButton(page, sel, /пожаловаться/i)) {
+    return { ok: false, step: 'ban_report_button', error: 'inline-кнопка «Пожаловаться» не найдена в блоке', dom: await blockHtml(page, sel) };
+  }
+  if (!await waitDialogContent(page, /спам|причин|осторж|заблокир/i)) {
+    return { ok: false, step: 'ban_dialog_empty', error: 'диалог «Пожаловаться» не наполнился за 8 с', dom: await dumpOverlays(page) };
+  }
+  // Причина «Спам» — как в изначальном сценарии (бан «без отчисления подписчиков» за спам).
+  if (!await clickByText(page, DIALOG_SCOPE, /спам/i)) {
+    return { ok: false, step: 'ban_reason', error: 'причина «Спам» не найдена в диалоге', dom: await dumpOverlays(page) };
+  }
+  await page.waitForTimeout(400);
+  // Тумблер блокировки в сообществе: без него диалог — просто жалоба в VK, а не бан.
+  const toggled = await page.evaluate(() => {
+    for (const d of document.querySelectorAll('[role=dialog], [class*=Modal]')) {
+      if (d.offsetParent === null) continue;
+      for (const c of d.querySelectorAll('[role=checkbox], [role=switch], input[type=checkbox], label')) {
+        const t = (((c.textContent || '') + ' ' + (c.getAttribute('aria-label') || '')).toLowerCase());
+        if (/заблокир|чёрн|черн/.test(t)) { c.click(); return true; }
+      }
+    }
+    return false;
+  });
+  if (!toggled) {
+    return { ok: false, step: 'ban_toggle', error: 'в диалоге нет переключателя блокировки (только жалоба VK?)', dom: await dumpOverlays(page) };
+  }
+  // Срок «Неделя»: select либо кликабельный пункт (дефолт мог быть «навсегда» — не подходит).
   const weekSelected = await page.evaluate(() => {
-    const dialogs = [...document.querySelectorAll('[role=dialog], [class*=Modal]')];
-    for (const d of dialogs) {
-      for (const sel of d.querySelectorAll('select')) {
-        const opt = [...sel.options].find(o => /недел/i.test(o.textContent));
-        if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; }
+    for (const d of document.querySelectorAll('[role=dialog], [class*=Modal]')) {
+      if (d.offsetParent === null) continue;
+      for (const sel2 of d.querySelectorAll('select')) {
+        const opt = [...sel2.options].find(o => /недел/i.test(o.textContent));
+        if (opt) { sel2.value = opt.value; sel2.dispatchEvent(new Event('change', { bubbles: true })); return true; }
       }
     }
     return false;
   });
-  if (!weekSelected) {
-    await clickByText(page, DIALOG_SCOPE, /недел|7\s*дн/i);
-  }
+  if (!weekSelected) await clickByText(page, DIALOG_SCOPE, /недел|7\s*дн/i);
   await page.waitForTimeout(400);
-  // Причина «Спам» — select или кликабельный пункт; необязательна в некоторых версиях UI.
-  const spamSelected = await page.evaluate(() => {
-    const dialogs = [...document.querySelectorAll('[role=dialog], [class*=Modal]')];
-    for (const d of dialogs) {
-      for (const sel of d.querySelectorAll('select')) {
-        const opt = [...sel.options].find(o => /спам/i.test(o.textContent));
-        if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; }
+  // Подтверждение — последняя подходящая кнопка диалога (футер ниже скорлупы, X-«Закрыть» — первая).
+  const submitted = await page.evaluate(() => {
+    const re = /^(заблокировать|добавить в чёрный список|пожаловаться|отправить|подтвердить)$/i;
+    let hit = null;
+    for (const d of document.querySelectorAll('[role=dialog], [class*=Modal]')) {
+      if (d.offsetParent === null) continue;
+      for (const b of d.querySelectorAll('button, [role=button]')) {
+        if (b.offsetParent !== null && re.test((b.textContent || '').trim())) hit = b;
       }
     }
-    return false;
+    if (!hit) return false;
+    hit.click();
+    return true;
   });
-  if (!spamSelected) await clickByText(page, DIALOG_SCOPE, /^спам$/i);
-  await page.waitForTimeout(400);
-  const confirmed = await clickByText(page, DIALOG_SCOPE, /^(заблокировать|добавить|подтвердить|да)$/i);
-  if (!confirmed) {
-    const dom = await dumpOverlays(page);
-    return { ok: false, step: 'ban_confirm', error: 'кнопка подтверждения блокировки не найдена', dom };
+  if (!submitted) {
+    return { ok: false, step: 'ban_submit', error: 'кнопка подтверждения блокировки не найдена', dom: await dumpOverlays(page) };
   }
   await page.waitForTimeout(1500);
-  return { ok: true, step: 'banned', note: `срок: ${banDays} дней (выбран «неделя» в UI)` };
+  const closed = await page.evaluate(() =>
+    ![...document.querySelectorAll('[role=dialog], [class*=Modal]')].some(d => d.offsetParent !== null));
+  if (!closed) {
+    return { ok: false, step: 'ban_result', error: 'диалог не закрылся после подтверждения', dom: await dumpOverlays(page) };
+  }
+  return { ok: true, step: 'banned', note: `срок: ${banDays} дней (выбрана «неделя» в UI)` };
 }
 
 async function handleAction(body) {
   const { type, groupId, postId, commentId, userId, banDays } = body || {};
   if (!groupId || !postId || !commentId) return { ok: false, step: 'validate', error: 'нужны groupId, postId, commentId' };
   if (type === 'ban_user' && !userId) return { ok: false, step: 'validate', error: 'для бана нужен userId' };
+  // userId в контракте — автор комментария (VkModeratorClient шлёт finding.authorId);
+  // именно он образует id блока в DOM (замер 15.12.2026), а не id группы.
+  if (!userId) return { ok: false, step: 'validate', error: 'нужен userId (автор комментария)' };
   return withBrowser(async (page) => {
-    if (type === 'delete_comment') return deleteComment(page, groupId, postId, commentId);
-    if (type === 'ban_user') return banUser(page, groupId, postId, commentId, banDays || 7);
+    if (type === 'delete_comment') return deleteComment(page, userId, groupId, postId, commentId);
+    if (type === 'ban_user') return banUser(page, userId, groupId, postId, commentId, banDays || 7);
     if (type === 'delete_and_ban') {
-      // Бан первым: после удаления комментария меню автора может быть недоступно.
-      const ban = await banUser(page, groupId, postId, commentId, banDays || 7);
-      if (!ban.ok) return ban;
-      const del = await deleteComment(page, groupId, postId, commentId);
-      return { ok: del.ok, step: del.ok ? 'banned_and_deleted' : del.step, error: del.error, dom: del.dom, ban };
+      // Бан первым: его контролы живут в репорте под комментарием, после удаления они
+      // недоступны. Но результат бана не должен удерживать удаление — спам обязан
+      // уйти со стены даже до калибровки бан-селекторов; итоговый ok = судьба удаления.
+      const ban = await banUser(page, userId, groupId, postId, commentId, banDays || 7)
+        .catch(e => ({ ok: false, step: 'ban_exception', error: String(e && e.message || e).slice(0, 300) }));
+      const del = await deleteComment(page, userId, groupId, postId, commentId);
+      return {
+        ok: del.ok && ban.ok,
+        step: del.ok ? (ban.ok ? 'banned_and_deleted' : 'deleted_ban_incomplete') : del.step,
+        error: del.ok ? (ban.ok ? undefined : ban.error) : del.error,
+        dom: del.ok ? (ban.ok ? undefined : ban.dom) : del.dom,
+        ban,
+      };
     }
     return { ok: false, step: 'validate', error: 'неизвестный type: ' + type };
   });
