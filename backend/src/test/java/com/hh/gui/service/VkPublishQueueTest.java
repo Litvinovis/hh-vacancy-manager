@@ -359,6 +359,28 @@ class VkPublishQueueTest {
         assertNull(arts.article.getPublishedAt());
     }
 
+    @Test
+    void articleGiveUp_alertsOwner() {
+        FakeRepo repo = new FakeRepo();
+        FakeVk vk = new FakeVk(); vk.fail = true;
+        Clock clock = moscow("2026-09-21T12:35:00");
+        RuntimeConfig config = config();
+        ContentArticles arts = new ContentArticles(); arts.article = generatedArticle();
+        arts.article.setPublishAttempts(VkPublishQueue.MAX_PUBLISH_ATTEMPTS - 1);
+        repo.nowIso = clock.instant().toString();
+
+        List<String> alerts = new ArrayList<>();
+        VkPublishQueue q = new VkPublishQueue(repo, vk, config,
+            new AiMetrics(new SimpleMeterRegistry(), config), clock, arts);
+        q.setTelegramNotifier(new TelegramNotifier() {
+            @Override public boolean send(String message) { alerts.add(message); return true; }
+        });
+        q.publishDue();
+
+        assertEquals(1, alerts.size(), alerts.toString());
+        assertTrue(alerts.get(0).contains("Неделя в цифрах"), alerts.get(0));
+    }
+
     // ── обзоры по профессиям: своё время, окно подборок не занимают ──
 
     private static class SeoArticles extends com.hh.gui.repository.VkArticleRepository {

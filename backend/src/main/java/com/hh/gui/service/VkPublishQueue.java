@@ -349,11 +349,35 @@ public class VkPublishQueue {
         int attempts = (a.getPublishAttempts() == null ? 0 : a.getPublishAttempts()) + 1;
         a.setPublishAttempts(attempts);
         retryNotBefore = clock.instant().plus(Duration.ofMinutes(FAILURE_BACKOFF_MINUTES));
-        if (attempts >= MAX_PUBLISH_ATTEMPTS) a.setStatus("failed");
+        if (attempts >= MAX_PUBLISH_ATTEMPTS) {
+            a.setStatus("failed");
+            articles.update(a);
+            log.warn("VK: {} «{}» не опубликован за {} попыток — снят с плана", what, a.getTitle(), attempts);
+            alertOwner("⚠️ VK: " + what + " «" + a.getTitle() + "» не вышел на стену за " + attempts
+                + " попыток. Стена VK недоступна или пост отклонён — слот плана потерян.");
+            return true;
+        }
         articles.update(a);
-        log.warn("VK: {} «{}» не опубликован ({} из {} попыток){}", what, a.getTitle(), attempts,
-            MAX_PUBLISH_ATTEMPTS, attempts >= MAX_PUBLISH_ATTEMPTS ? " — снят с плана" : " — повтор в следующем окне");
+        log.warn("VK: {} «{}» не опубликован ({} из {} попыток) — повтор в следующем окне",
+            what, a.getTitle(), attempts, MAX_PUBLISH_ATTEMPTS);
         return true;   // попытка была: слот окна считается использованным, вакансия в этом тике не идёт
+    }
+
+    /** Оповещение о потерянном слоте: без него тишина в ленте выглядит как «план так решил». */
+    private com.hh.gui.service.TelegramNotifier telegramNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTelegramNotifier(com.hh.gui.service.TelegramNotifier telegramNotifier) {
+        this.telegramNotifier = telegramNotifier;
+    }
+
+    private void alertOwner(String text) {
+        if (telegramNotifier == null) return;
+        try {
+            telegramNotifier.send(text);
+        } catch (Exception e) {
+            log.warn("Оповещение о неудачной публикации VK не отправлено: {}", e.getMessage());
+        }
     }
 
     private void publishOne(Vacancy v) {

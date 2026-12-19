@@ -104,8 +104,14 @@ public class ArticleGenerator {
      */
     static final int MAX_GENERATION_ATTEMPTS = 4;
 
-    /** После {@link #MAX_GENERATION_ATTEMPTS} попыток статья помечается failed — иначе она
-     *  вечно занимает место в плане, которое планировщик больше не предложит. */
+    /**
+     * После {@link #MAX_GENERATION_ATTEMPTS} попыток статья помечается failed — иначе она
+     * вечно занимает место в плане, которое планировщик больше не предложит.
+     *
+     * Оповещение владельца — потому что до сих пор такая статья просто молча не выходила:
+     * строку «модель вернула испорченный текст» видно только в `journalctl`, а потерянная
+     * неделя контента в ленте незаметна (в канале 5 подписчиков и никто не жалобится).
+     */
     void giveUpAfterRetries(VkArticle a, String why) {
         int attempts = (a.getGenAttempts() == null ? 0 : a.getGenAttempts()) + 1;
         a.setGenAttempts(attempts);
@@ -117,6 +123,25 @@ public class ArticleGenerator {
         articles.update(a);
         log.warn("Статья id={} «{}»: {} попытки генерации не дали текста ({}), тема освобождена для плана",
             a.getId(), a.getTitle(), attempts, why);
+        alertOwner("⚠️ Контент-план: статья «" + a.getTitle() + "» не сгенерирована за "
+            + attempts + " попытки (" + why + "). Тема вернётся в план следующей, но слот дня пуст.");
+    }
+
+    /** Оповещение о молчаливых отказах; null в тестах и без Telegram-конфига. */
+    private com.hh.gui.service.TelegramNotifier telegramNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTelegramNotifier(com.hh.gui.service.TelegramNotifier telegramNotifier) {
+        this.telegramNotifier = telegramNotifier;
+    }
+
+    private void alertOwner(String text) {
+        if (telegramNotifier == null) return;
+        try {
+            telegramNotifier.send(text);
+        } catch (Exception e) {
+            log.warn("Оповещение о отказе генерации не отправлено: {}", e.getMessage());
+        }
     }
 
     /**

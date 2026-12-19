@@ -395,6 +395,27 @@ class ArticleGeneratorTest {
     }
 
     @Test
+    void generationGiveUp_alertsOwner() {
+        // Раньше такой отказ был виден только в journalctl: неделя ленты без статьи молча
+        // пустовала. Теперь владельцу уходит строка в Telegram.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Некоторое время positions offer salary удалёнка интересна. " + "х".repeat(400);
+        FakeArticles arts = new FakeArticles(); VkArticle article = planned("resume_remote", "article");
+        arts.toGenerate.add(article);
+        List<String> alerts = new ArrayList<>();
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), ai);
+        gen.setTelegramNotifier(new com.hh.gui.service.TelegramNotifier() {
+            @Override public boolean send(String message) { alerts.add(message); return true; }
+        });
+
+        for (int i = 0; i < ArticleGenerator.MAX_GENERATION_ATTEMPTS; i++) {
+            gen.generateDue("2026-09-22");
+        }
+        assertEquals(1, alerts.size(), "одно оповещение на исчерпание попыток: " + alerts);
+        assertTrue(alerts.get(0).contains(article.getTitle()), alerts.get(0));
+    }
+
+    @Test
     void employerNameFromFacts_survivesLatinCheck() {
         // «Garden Hotel & Spa» — работодатель из фактов; проверка латиницы не должна его убивать,
         // иначе обзоры с именами компаний перестанут генерироваться вовсе.
