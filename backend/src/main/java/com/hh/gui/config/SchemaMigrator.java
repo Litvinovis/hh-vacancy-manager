@@ -119,10 +119,16 @@ public class SchemaMigrator implements ApplicationRunner {
             "id INTEGER PRIMARY KEY AUTOINCREMENT, topic_key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'article', " +
             "title TEXT DEFAULT '', body TEXT DEFAULT '', poll_options TEXT DEFAULT '', " +
             "status TEXT NOT NULL DEFAULT 'planned', planned_for TEXT NOT NULL, generated_at TEXT DEFAULT NULL, " +
-            "published_at TEXT DEFAULT NULL, vk_post_id TEXT DEFAULT NULL, created_at TEXT NOT NULL)");
+            "published_at TEXT DEFAULT NULL, vk_post_id TEXT DEFAULT NULL, created_at TEXT NOT NULL, " +
+            "gen_attempts INTEGER DEFAULT 0, publish_attempts INTEGER DEFAULT 0)");
         runIgnoringErrors("CREATE INDEX IF NOT EXISTS idx_vk_articles_topic ON vk_articles(topic_key, published_at)");
         // Дубль статьи в Telegram: pending — ждёт отправки (в т.ч. после сбоя связи), sent — ушла
         addColumnIfMissing("vk_articles", "tg_status", "TEXT DEFAULT NULL");
+        // Потолки попыток (19.12.2026): без них статья, на которой модель упорно выдаёт английский
+        // мусор, остаётся planned вечно и блокирует тему плана (topicsUsedSince исключает только
+        // failed), а неудачная публикация на стене ВК забирала слот окна и не возвращалась.
+        addColumnIfMissing("vk_articles", "gen_attempts", "INTEGER DEFAULT 0");
+        addColumnIfMissing("vk_articles", "publish_attempts", "INTEGER DEFAULT 0");
         // Этап 2 модерации комментариев VK (08.12.2026): результат GUI-действия по находке.
         // action_status: NULL — действия не было, done/failed — итог; ошибка и DOM-дамп
         // сайдкара хранятся для разбора неудачных селекторов.

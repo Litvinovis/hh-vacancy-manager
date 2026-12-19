@@ -299,6 +299,66 @@ class VkPublishQueueTest {
         assertTrue(vk.posts.isEmpty(), "статья вышла 2 минуты назад — пауза между постами касается и её");
     }
 
+    // ── неудачная публикация статьи/опроса: слот не сжигается одной осечкой (19.12.2026) ──
+
+    /** Контентный слот (второе окно дня, 12:30) с одной готовой статьёй. */
+    private static class ContentArticles extends com.hh.gui.repository.VkArticleRepository {
+        com.hh.gui.model.VkArticle article;
+        final List<com.hh.gui.model.VkArticle> updated = new ArrayList<>();
+        ContentArticles() { super(null); }
+        @Override public int countPublishedSince(String sinceIso) { return 0; }
+        @Override public String lastPublishedAt() { return null; }
+        @Override public java.util.Optional<com.hh.gui.model.VkArticle> nextToPublish(String upToDate) {
+            return article != null && "generated".equals(article.getStatus())
+                ? java.util.Optional.of(article) : java.util.Optional.empty();
+        }
+        @Override public java.util.Optional<com.hh.gui.model.VkArticle> nextSeoToPublish(String upToDate) {
+            return java.util.Optional.empty();
+        }
+        @Override public void update(com.hh.gui.model.VkArticle a) { updated.add(a); }
+    }
+
+    private static com.hh.gui.model.VkArticle generatedArticle() {
+        com.hh.gui.model.VkArticle a = new com.hh.gui.model.VkArticle();
+        a.setId(7L); a.setKind("article"); a.setTopicKey("week_digest"); a.setTitle("Неделя в цифрах");
+        a.setBody("Текст статьи"); a.setStatus("generated"); a.setPlannedFor("2026-09-21");
+        return a;
+    }
+
+    @Test
+    void articleSendFailure_staysGeneratedWithoutPublishedAt() {
+        // Так пропал опрос id3 (26.09.2026): осечка сети метила запись failed, а nextToPublish
+        // берёт только generated — слот плана терялся навсегда, и при этом оставался published_at,
+        // будто пост вышел.
+        FakeRepo repo = new FakeRepo(); repo.queued.add(vacancy(1, "Ассистент"));
+        FakeVk vk = new FakeVk(); vk.fail = true;
+        Clock clock = moscow("2026-09-21T12:35:00");
+        ContentArticles arts = new ContentArticles(); arts.article = generatedArticle();
+
+        new VkPublishQueue(repo, vk, config(), new AiMetrics(new SimpleMeterRegistry(), config()), clock, arts).publishDue();
+
+        assertEquals("generated", arts.article.getStatus(), "одна осечка не должна снимать статью с плана");
+        assertNull(arts.article.getPublishedAt(), "неопубликованная статья не может считаться вышедшей");
+        assertEquals(1, arts.article.getPublishAttempts());
+        assertEquals(1, repo.queued.size(), "вакансия в очереди осталась — слот окна занят попыткой");
+    }
+
+    @Test
+    void articleRetriesThenGivesUpAfterCap() {
+        FakeRepo repo = new FakeRepo();
+        FakeVk vk = new FakeVk(); vk.fail = true;
+        Clock clock = moscow("2026-09-21T12:35:00");
+        RuntimeConfig config = config();
+        ContentArticles arts = new ContentArticles(); arts.article = generatedArticle();
+        arts.article.setPublishAttempts(VkPublishQueue.MAX_PUBLISH_ATTEMPTS - 1);
+        repo.nowIso = clock.instant().toString();
+
+        new VkPublishQueue(repo, vk, config, new AiMetrics(new SimpleMeterRegistry(), config), clock, arts).publishDue();
+
+        assertEquals("failed", arts.article.getStatus(), "после потолка попыток тема освобождается для переплана");
+        assertNull(arts.article.getPublishedAt());
+    }
+
     // ── обзоры по профессиям: своё время, окно подборок не занимают ──
 
     private static class SeoArticles extends com.hh.gui.repository.VkArticleRepository {

@@ -1200,6 +1200,39 @@ public class VacancyPipelineService {
                 log.info("Фильтр качества (нет ни компании, ни зарплаты) ({} · {}): {} вакансий отброшено из {}",
                     job.personName, job.searchName, droppedIds.size(), beforeQualityFilter.size());
             }
+            // Канал обещает зарплату и удалёнку — см. ChannelPublisher.requiresPresence и
+            // RuntimeConfig.channelRequireSalary: статьи называют «нет зарплаты» и «есть офис»
+            // причинами отказа, а такие карточки выходили (27 и несколько штук в выборке за декабрь).
+            List<Vacancy> beforeSalaryFilter = approved;
+            List<Vacancy> afterSalaryFilter = runtimeConfig.isChannelRequireSalary()
+                ? beforeSalaryFilter.stream().filter(SalaryFormatter::showsSalary).toList()
+                : beforeSalaryFilter;
+            approved = afterSalaryFilter;
+            if (afterSalaryFilter.size() < beforeSalaryFilter.size()) {
+                List<Long> droppedIds = beforeSalaryFilter.stream()
+                    .filter(v -> !afterSalaryFilter.contains(v))
+                    .map(Vacancy::getId)
+                    .toList();
+                vacancyRepo.markNotified(droppedIds);
+                metrics.recordDropped("no_salary", droppedIds.size());
+                log.info("Без зарплаты в канале ({} · {}): {} вакансий отброшено из {}",
+                    job.personName, job.searchName, droppedIds.size(), beforeSalaryFilter.size());
+            }
+            List<Vacancy> beforeRemoteFilter = approved;
+            List<Vacancy> afterRemoteFilter = beforeRemoteFilter.stream()
+                .filter(v -> !ChannelPublisher.requiresPresence(v))
+                .toList();
+            approved = afterRemoteFilter;
+            if (afterRemoteFilter.size() < beforeRemoteFilter.size()) {
+                List<Long> droppedIds = beforeRemoteFilter.stream()
+                    .filter(v -> !afterRemoteFilter.contains(v))
+                    .map(Vacancy::getId)
+                    .toList();
+                vacancyRepo.markNotified(droppedIds);
+                metrics.recordDropped("office_presence", droppedIds.size());
+                log.info("Требуется присутствие (модель сама это написала в оценке) ({} · {}): {} вакансий отброшено из {}",
+                    job.personName, job.searchName, droppedIds.size(), beforeRemoteFilter.size());
+            }
             // Пост без ссылки и контакта читателю бесполезен (канал, 26.09.2026: Telegram-вакансия,
             // у которой в исходном посте не было ни ссылки, ни почты). В ВК такие отсекает
             // VkPublishQueue; здесь — до канала, помечая notified по той же причине, что выше.

@@ -68,6 +68,34 @@ public class ChannelPublisher {
     private final RuntimeConfig runtimeConfig;
     private final VkPublishQueue vkQueue;
 
+    /**
+     * Требует присутствия на месте по строкам, которые о работе написала сама модель
+     * (reason/noveltyNote). Канал называется «Интересная удалёнка», а в статье «Почему вакансия
+     * не попадает в канал» «есть офис, работа на месте» прямо названо причиной отказа — при этом
+     * в ленте живёт «🟡 Логистика с выездом в офис» (TG 10.12.2026) и «ассистент блогера, выезды».
+     *
+     * Выборка узкая: «офисная работа» (о функциях, а не о месте) не считается, «без выездов» —
+     * тоже. Проверяются только строки модели, а не всё описание: там «выезд» встречается в
+     * «выездные презентации клиентам» у полностью удалённой роли.
+     */
+    private static final java.util.regex.Pattern PRESENCE = java.util.regex.Pattern.compile(
+        "(?u)(?:в офис|посещение офиса|работа в офисе|присутстви|на месте|выезд|гибрид)");
+
+    /** Отрицание непосредственно перед маркером: «без выездов», «не в офис», «ни presence». */
+    private static final java.util.regex.Pattern NEGATION = java.util.regex.Pattern.compile(
+        "(?u)(?:без|не|ни|кроме|исключая|редкие?)\\s*$");
+
+    public static boolean requiresPresence(Vacancy v) {
+        for (String text : new String[]{v.getNoveltyNote(), v.getAiReason()}) {
+            if (text == null || text.isBlank()) continue;
+            java.util.regex.Matcher m = PRESENCE.matcher(text);
+            while (m.find()) {
+                if (!NEGATION.matcher(text.substring(Math.max(0, m.start() - 12), m.start())).find()) return true;
+            }
+        }
+        return false;
+    }
+
     public ChannelPublisher(VacancyRepository vacancyRepo, SearchRepository searchRepo,
                             TelegramNotifier telegramNotifier, TelegramMetrics telegramMetrics,
                             RuntimeConfig runtimeConfig, VkPublishQueue vkQueue) {

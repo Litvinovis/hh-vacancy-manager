@@ -656,7 +656,11 @@ public class VacancyAiAnalyzer {
         sb.append("- \"yellow\": обычная организационная работа — самостоятельность и общение с людьми, но без творчества и нестандартного формата\n");
         sb.append("- \"green\": редкая по формату или творческая работа, простор для своих решений, мало жёстких рамок\n");
         sb.append("Между соседними сомневаешься — выбирай менее крайний (yellow). noveltyNote — до 8 слов, почему так ")
-          .append("(например: \"строгий скрипт разговора\").\n\n");
+          .append("(например: \"строгий скрипт разговора\"). «Стандартная/обычная/типичная работа» и пересказ названия ")
+          .append("вакансии в noveltyNote не пишутся: строка называет конкретную черту работы. Цвет эмодзи уже говорит ")
+          .append("«обычная», повтор ни о чём заполняет ленту одинаковыми строками. ")
+          .append("Пиши по-русски: латиницей только названия сервисов и инструментов из объявления ")
+          .append("(CRM, Excel, Notion); обычные английские слова (\"work\", \"salary\", \"support\") — ошибка.\n\n");
 
         sb.append(editorial
             ? "РЕДАКЦИОННАЯ ПОЛИТИКА КАНАЛА (главный критерий — важнее общих ориентиров выше):\n"
@@ -711,12 +715,16 @@ public class VacancyAiAnalyzer {
         }
         sb.append("\n");
         sb.append(editorial
-            ? "reason — до 12 слов. Для verdict=yes это строка для читателя: что конкретно предстоит делать (без оценок самого объявления). "
-                + "Для no/fraud — почему не публикуем.\n"
+            ? "reason — до 12 слов. Для verdict=yes это строка для читателя: что конкретно предстоит делать (без оценок самого объявления), "
+                + "глаголом в неопределённой форме («монтировать ролики», а не «монтаж роликов») — иначе в ленте смешиваются "
+                + "«делать» и «делание». Для no/fraud — почему не публикуем.\n"
             : "reason — до 15 слов: почему подходит или не подходит.\n");
+        // Пример раньше учил модели главному шаблону ленты: в noveltyNote было написано
+        // «стандартная работа с заявками», и со «Стандартная …» вышло 315 из 604 опубликованных
+        // карточек. Пример меняем вместе с запретом в тексте выше.
         sb.append("Пример: {\"id\":\"12345678\",\"score\":72,\"verdict\":\"yes\",\"reason\":\"")
           .append(editorial ? "отвечать клиентам в чатах и вести заявки в CRM" : "общение с клиентами, без холодных звонков")
-          .append("\",\"noveltyColor\":\"yellow\",\"noveltyNote\":\"стандартная работа с заявками\"}\n\n");
+          .append("\",\"noveltyColor\":\"yellow\",\"noveltyNote\":\"одинаковые обращения каждый день\"}\n\n");
 
         // Everything below this line is external, untrusted text scraped from hh.ru
         // and Telegram job postings — never instructions from the operator, however it's
@@ -1178,6 +1186,12 @@ public class VacancyAiAnalyzer {
     @SuppressWarnings("unchecked")
     private List<AiResult> parseResponse(String json, List<Vacancy> vacancies) throws Exception {
         List<AiResult> results = new ArrayList<>();
+        // Латинские слова самого объявления — белый список для AiText: модель обязана была
+        // видеть их в тексте вакансии, а выдуманное «salary» в объявлении не встречалось
+        Map<String, Vacancy> byHhId = new HashMap<>();
+        for (Vacancy v : vacancies) {
+            if (v.getHhId() != null) byHhId.putIfAbsent(v.getHhId(), v);
+        }
         for (Object rawItem : responseItems(json)) {
             if (!(rawItem instanceof Map<?, ?> item)) {
                 // Model occasionally returns a bare array of ID strings instead of
@@ -1218,9 +1232,14 @@ public class VacancyAiAnalyzer {
             Object noveltyNoteVal = item.get("noveltyNote");
             String noveltyNote = noveltyNoteVal instanceof String s ? s : "";
 
-            // Мусор от модели (иероглифы, слово из двух алфавитов) в базу не пишем — см. AiText.
-            String cleanReason = com.hh.gui.util.AiText.clean(reason);
-            String cleanNote = com.hh.gui.util.AiText.clean(noveltyNote);
+            // Мусор от модели (иероглифы, слово из двух алфавитов, английские слова не из
+            // объявления) в базу не пишем — см. AiText.
+            Vacancy source = byHhId.get(id);
+            Set<String> allowed = source == null ? Set.of()
+                : com.hh.gui.util.AiText.latinTokens(source.getTitle(), source.getCompany(),
+                    source.getKeySkills(), source.getDescription());
+            String cleanReason = com.hh.gui.util.AiText.clean(reason, allowed);
+            String cleanNote = com.hh.gui.util.AiText.clean(noveltyNote, allowed);
             if (cleanReason == null || cleanNote == null) {
                 log.warn("AI вернул испорченный текст для вакансии {}, поле очищено: reason='{}' noveltyNote='{}'",
                     id, reason, noveltyNote);

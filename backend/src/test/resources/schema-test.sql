@@ -177,7 +177,10 @@ CREATE TABLE IF NOT EXISTS vk_articles (
     generated_at VARCHAR(64) DEFAULT NULL,
     published_at VARCHAR(64) DEFAULT NULL,
     vk_post_id VARCHAR(64) DEFAULT NULL,
-    created_at VARCHAR(64) NOT NULL
+    created_at VARCHAR(64) NOT NULL,
+    tg_status VARCHAR(16) DEFAULT NULL,
+    gen_attempts INTEGER DEFAULT 0,
+    publish_attempts INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS vk_comment_findings (

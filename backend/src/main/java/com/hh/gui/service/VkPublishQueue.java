@@ -295,15 +295,9 @@ public class VkPublishQueue {
         }
         VkArticle a = due.get();
         Long postId = vkNotifier.postReturningId(a.getBody(), cardFor(a));
-        a.setPublishedAt(clock.instant().toString());
-        if (postId == null) {
-            retryNotBefore = clock.instant().plus(Duration.ofMinutes(FAILURE_BACKOFF_MINUTES));
-            a.setStatus("failed");
-            articles.update(a);
-            log.warn("VK: обзор «{}» не опубликован", a.getTitle());
-            return true;
-        }
+        if (postId == null) return notePublishFailure(a, "обзор");
         a.setStatus("published");
+        a.setPublishedAt(clock.instant().toString());
         a.setVkPostId(String.valueOf(postId));
         articles.update(a);
         metrics.recordVkPost();
@@ -330,21 +324,36 @@ public class VkPublishQueue {
         } else {
             postId = vkNotifier.postReturningId(a.getBody(), card);
         }
-        a.setPublishedAt(clock.instant().toString());
-        if (postId == null) {
-            retryNotBefore = clock.instant().plus(Duration.ofMinutes(FAILURE_BACKOFF_MINUTES));
-            a.setStatus("failed");
-            articles.update(a);
-            log.warn("VK: {} «{}» не опубликован(а)", a.isPoll() ? "опрос" : "статья", a.getTitle());
-            return true;   // слот использован — попытка была; вакансию в этот тик не гоним
-        }
+        if (postId == null) return notePublishFailure(a, a.isPoll() ? "опрос" : "статья");
         a.setStatus("published");
+        a.setPublishedAt(clock.instant().toString());
         a.setVkPostId(String.valueOf(postId));
         articles.update(a);
         metrics.recordVkPost();
         log.info("Опубликован(а) в VK {} «{}» (post_id={})", a.isPoll() ? "опрос" : "статья", a.getTitle(), postId);
         mirrorToTelegram(a);
-        return true;
+        return true;   // слот использован — попытка была; вакансию в этот тик не гоним
+    }
+
+    /**
+     * Неудача wall.post по статье/опросу. Раньше запись сразу метили failed, а `nextToPublish`
+     * берёт только status='generated' — одна сетевая осечка навсегда лишала день контента и
+     * при этом оставляла published_at (так пропал опрос id3 от 26.09.2026: published_at есть,
+     * vk_post_id пуст). Теперь запись остаётся готовой и выходит в следующем окне; после
+     * {@link #MAX_PUBLISH_ATTEMPTS} попыток всё же failed — иначе битая строка заняла бы слот
+     * плана бесконечно. published_at ставится только на успех: по нему считают интервалы.
+     */
+    static final int MAX_PUBLISH_ATTEMPTS = 3;
+
+    private boolean notePublishFailure(VkArticle a, String what) {
+        int attempts = (a.getPublishAttempts() == null ? 0 : a.getPublishAttempts()) + 1;
+        a.setPublishAttempts(attempts);
+        retryNotBefore = clock.instant().plus(Duration.ofMinutes(FAILURE_BACKOFF_MINUTES));
+        if (attempts >= MAX_PUBLISH_ATTEMPTS) a.setStatus("failed");
+        articles.update(a);
+        log.warn("VK: {} «{}» не опубликован ({} из {} попыток){}", what, a.getTitle(), attempts,
+            MAX_PUBLISH_ATTEMPTS, attempts >= MAX_PUBLISH_ATTEMPTS ? " — снят с плана" : " — повтор в следующем окне");
+        return true;   // попытка была: слот окна считается использованным, вакансия в этом тике не идёт
     }
 
     private void publishOne(Vacancy v) {

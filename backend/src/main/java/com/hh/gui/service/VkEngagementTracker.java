@@ -121,6 +121,8 @@ public class VkEngagementTracker {
 
             Map<String, int[]> byType = new LinkedHashMap<>();   // [posts, views, likes, comments, reposts]
             for (String t : List.of("vacancy", "digest", "article", "poll", "other")) byType.put(t, new int[5]);
+            commentBudget = COMMENT_AUDIT_LIMIT;
+            budgetExhaustedLogged = false;
             for (Object raw : items) {
                 if (!(raw instanceof Map<?, ?> post)) continue;
                 if (!(post.get("date") instanceof Number date) || date.longValue() < since) continue;
@@ -130,7 +132,7 @@ public class VkEngagementTracker {
                 acc[0]++;
                 acc[1] += count(post, "views");
                 acc[2] += count(post, "likes");
-                acc[3] += count(post, "comments");
+                acc[3] += foreignComments(post, userToken, count(post, "comments"));
                 acc[4] += count(post, "reposts");
             }
             List<MultiGauge.Row<?>> postRows = new ArrayList<>();
@@ -159,6 +161,71 @@ public class VkEngagementTracker {
 
     private static int count(Map<?, ?> post, String field) {
         return post.get(field) instanceof Map<?, ?> m && m.get("count") instanceof Number n ? n.intValue() : 0;
+    }
+
+    /**
+     * Комментариев под постом написано не нами.
+     *
+     * Счётчик `comments` из wall.get включает собственный комментарий группы: под каждой
+     * вакансией и подборкой бот оставляет «Откликнуться: …» (ссылки в тексте режут охват), и на
+     * 19.12.2026 метрика показывала 34 комментария у подборок и 19 у вакансий при нуле чужих —
+     * Grafana рисовала вовлечённость там, где её нет, а на эти цифры опирался выбор формата
+     * постов. Поэтому проверяем состав комментариев, а не берём счётчик.
+     *
+     * Бюджет на прогон ({@link #COMMENT_AUDIT_LIMIT}) — чтобы раз в 2 часа не гонять
+     * wall.getComments по всем ста постам; после исчерпания берётся счётчик стены, и это
+     * сказано в логе один раз.
+     */
+    static final int COMMENT_AUDIT_LIMIT = 40;
+    private int commentBudget;
+    private volatile boolean budgetExhaustedLogged;
+
+    private int foreignComments(Map<?, ?> post, String userToken, int declared) {
+        if (declared == 0) return 0;
+        if (commentBudget <= 0) {
+            if (!budgetExhaustedLogged) {
+                budgetExhaustedLogged = true;
+                log.info("VK: аудит комментариев остановлен на {} постах за прогон — дальше берём счётчик стены",
+                    COMMENT_AUDIT_LIMIT);
+            }
+            return declared;
+        }
+        commentBudget--;
+        try {
+            Map<?, ?> resp = call("wall.getComments", Map.of(
+                "owner_id", "-" + groupId,
+                "post_id", String.valueOf(post.get("id")),
+                "count", "100",
+                "sort", "desc",
+                "need_likes", "0",
+                "thread_items_count", "10"), userToken);
+            Object r = resp.get("response");
+            if (!(r instanceof Map<?, ?> m) || !(m.get("items") instanceof List<?> list)) return declared;
+            return countForeign(list, -Long.parseLong(groupId));
+        } catch (Exception e) {
+            log.debug("VK: состав комментариев поста {} не получен ({}), берём счётчик стены",
+                post.get("id"), e.getMessage());
+            return declared;
+        }
+    }
+
+    /**
+     * Комментариев написали не мы. Треды (`thread.items`) считаем тоже чужими — свои там
+     * только «Откликнуться: …» от группы.
+     */
+    static int countForeign(List<?> comments, long groupOwnerId) {
+        int foreign = 0;
+        for (Object raw : comments) {
+            if (!(raw instanceof Map<?, ?> c)) continue;
+            if (c.get("from_id") instanceof Number from && from.longValue() != groupOwnerId) foreign++;
+            if (c.get("thread") instanceof Map<?, ?> th && th.get("items") instanceof List<?> replies) {
+                for (Object rr : replies) {
+                    if (rr instanceof Map<?, ?> rc && rc.get("from_id") instanceof Number from
+                        && from.longValue() != groupOwnerId) foreign++;
+                }
+            }
+        }
+        return foreign;
     }
 
     private Map<?, ?> call(String method, Map<String, String> params, String token) throws Exception {
