@@ -151,7 +151,14 @@ public class VkNotifier {
         if (extraAttachment != null && !extraAttachment.isBlank()) attachments += "," + extraAttachment;
         params.put("attachments", attachments);
         Map<?, ?> resp = call("wall.post", params);
-        if (resp == null) return null;
+        if (resp == null) {
+            // Опрос уже создан (polls.create прошёл), но на стену не попал — в сообществе
+            // остаётся сирота, который больше никто не опубликует. Без id в логе его не найти:
+            // случай id3 (26.09.2026) потерял опрос молча, а план больше его не вернул.
+            log.warn("VK: опрос «{}» создан (poll={}), но на стену не поставлен — сирота в списке опросов сообщества",
+                question, attachments);
+            return null;
+        }
         Object postId = ((Map<?, ?>) resp.get("response")).get("post_id");
         return postId instanceof Number n ? n.longValue() : null;
     }

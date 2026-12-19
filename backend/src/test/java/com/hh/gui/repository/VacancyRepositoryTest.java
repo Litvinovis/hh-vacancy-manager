@@ -331,6 +331,26 @@ class VacancyRepositoryTest {
         assertTrue(facts.keySet().stream().noneMatch(k -> k.matches("[a-z_]+")), "ни одного ключа воронки вроде published: " + facts.keySet());
     }
 
+    @Test
+    void weekFacts_reportsUndecidedSoFunnelAddsUp() {
+        // Пост «Почему вакансия не попадает в канал» (15.12.2026) писал «собрано 2 294», а пункты
+        // воронки давали 2 209: вакансии, до которых модель ещё не дошла, нигде не были названы,
+        // и в «прозрачном» отчёте читатель видел расхождение.
+        weekRow("wf-u1", "hh", "pending", "", null);
+        weekRow("wf-u2", "hh", "yes", "ведение календаря", null);
+
+        var facts = vacancyRepo.weekFacts(java.time.Instant.now().minus(java.time.Duration.ofDays(7)).toString());
+
+        assertEquals(2, facts.get("собрано вакансий"));
+        assertEquals(1, facts.get("одобрено"));
+        assertEquals(1, facts.get("ещё не разобрано моделью"), facts.toString());
+        int decided = facts.get("отсеяно по краткой карточке, до чтения описания")
+            + facts.get("отклонено после чтения полного описания")
+            + facts.get("отмечено как обман") + facts.get("одобрено")
+            + facts.get("ещё не разобрано моделью");
+        assertEquals(facts.get("собрано вакансий"), decided, "воронка обязана сходиться");
+    }
+
     private long weekRow(String hhId, String source, String verdict, String reason, String channelPublishedAt) {
         Vacancy v = createTestVacancy(hhId, "Тест", "new");
         v.setSource(source);

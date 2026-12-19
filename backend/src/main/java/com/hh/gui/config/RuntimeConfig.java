@@ -197,6 +197,13 @@ public class RuntimeConfig {
     /** Карточки-картинки к постам VK (рисуются на сервере, CardImageRenderer). */
     private volatile boolean vkCardsEnabled = true;
     /**
+     * Публичный канал публикует только вакансии с названной зарплатой (19.12.2026). Статья
+     * «Почему вакансия не попадает в канал» называет «нет зарплаты» типовой причиной отказа, но
+     * 27 опубликованных карточек шли с «💰 з/п не указана» — читатель видит противоречие в нашем
+     * же правиле. Личные отчёты и ручная постановка в очередь не затронуты: там решение за людьми.
+     */
+    private volatile boolean channelRequireSalary = true;
+    /**
      * Подборки VK (23.09.2026). Очередь росла втрое быстрее выпуска: ~70 одобренных в сутки
      * против 6 постов, и 220 вакансий стояли без шанса выйти. Теперь при хвосте больше, чем
      * осталось постов на сегодня, вакансии уходят подборкой — до vkDigestMaxSize в одном
@@ -443,6 +450,12 @@ public class RuntimeConfig {
                 "Пост с картинкой в ленте ВК обгоняет голый текст; при сбое загрузки пост уйдёт без неё.",
                 "boolean", null, null, vkCardsEnabled),
 
+            SettingDescriptor.of("channelRequireSalary", "Только вакансии с зарплатой",
+                "Не публиковать в публичном канале вакансии без названной зарплаты: карточка «з/п не указана» " +
+                "противоречит нашей же статье о причинах отказа. В личные отчёты и при ручной постановке " +
+                "в очередь вакансия проходит и дальше.",
+                "boolean", null, null, channelRequireSalary),
+
             SettingDescriptor.of("vkDigestMaxSize", "Вакансий в подборке VK",
                 "Когда в очереди больше вакансий, чем осталось постов на сегодня, они уходят подборкой — " +
                 "несколько вакансий в одном посте, первый пост окна остаётся одиночным с карточкой. " +
@@ -611,6 +624,7 @@ public class RuntimeConfig {
                     }
                     case "vkTopicCooldownDays" -> setVkTopicCooldownDays(toInt(value, errors, key, 7, 365));
                     case "vkCardsEnabled" -> setVkCardsEnabled(toBool(value, errors, key));
+                    case "channelRequireSalary" -> setChannelRequireSalary(toBool(value, errors, key));
                     case "vkDigestMaxSize" -> setVkDigestMaxSize(toInt(value, errors, key, 1, 10));
                     case "vkQueueMaxAgeHours" -> setVkQueueMaxAgeHours(toInt(value, errors, key, 12, 336));
                     case "autoApproveScoreThreshold" -> setAutoApproveScoreThreshold(toInt(value, errors, key, 0, 100));
@@ -683,6 +697,7 @@ public class RuntimeConfig {
         m.put("tgArticlesEnabled", tgArticlesEnabled);
         m.put("vkTopicCooldownDays", vkTopicCooldownDays);
         m.put("vkCardsEnabled", vkCardsEnabled);
+        m.put("channelRequireSalary", channelRequireSalary);
         m.put("vkDigestMaxSize", vkDigestMaxSize);
         m.put("vkQueueMaxAgeHours", vkQueueMaxAgeHours);
         m.put("autoApproveScoreThreshold", autoApproveScoreThreshold);
@@ -869,6 +884,8 @@ public class RuntimeConfig {
     public void setVkTopicCooldownDays(int v) { this.vkTopicCooldownDays = v; }
     public boolean isVkCardsEnabled() { return vkCardsEnabled; }
     public void setVkCardsEnabled(boolean v) { this.vkCardsEnabled = v; }
+    public boolean isChannelRequireSalary() { return channelRequireSalary; }
+    public void setChannelRequireSalary(boolean v) { this.channelRequireSalary = v; }
     public int getVkDigestMaxSize() { return vkDigestMaxSize; }
     public void setVkDigestMaxSize(int v) { this.vkDigestMaxSize = v; }
     public int getVkQueueMaxAgeHours() { return vkQueueMaxAgeHours; }

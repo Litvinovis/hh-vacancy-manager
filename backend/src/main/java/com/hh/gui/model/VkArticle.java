@@ -19,6 +19,15 @@ public class VkArticle {
     public String getTgStatus() { return tgStatus; }
     public void setTgStatus(String tgStatus) { this.tgStatus = tgStatus; }
 
+    /** Сколько раз модель не дала годный текст — после потолка тема освобождается для плана. */
+    private Integer genAttempts = 0;
+    /** Сколько раз стену VK не удалось постить — после потолка статья уходит в failed. */
+    private Integer publishAttempts = 0;
+    public Integer getGenAttempts() { return genAttempts; }
+    public void setGenAttempts(Integer genAttempts) { this.genAttempts = genAttempts; }
+    public Integer getPublishAttempts() { return publishAttempts; }
+    public void setPublishAttempts(Integer publishAttempts) { this.publishAttempts = publishAttempts; }
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getTopicKey() { return topicKey; }

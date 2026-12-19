@@ -45,8 +45,68 @@ public final class SalaryFormatter {
 
     /** For Telegram reports: gross/net distinction isn't worth the space in a compact notification. */
     public static String forReport(Vacancy v) {
-        String range = range(v);
+        if (isPerUnit(v)) {
+            String marker = periodMarker(v);
+            // Сумма за час/смену/выпуск без названного периода в пост не идёт: «от 500 ₽»
+            // читается как месячная зарплата, а это обман уже с нашей стороны.
+            if (marker == null) return "з/п не указана";
+            return range(v, null, false) + " " + marker;
+        }
+        String range = range(v, null, true);
         return range != null ? range : "з/п не указана";
+    }
+
+    /** Видно ли в публичном посте конкретную сумму — на это опирается фильтр канала. */
+    public static boolean showsSalary(Vacancy v) {
+        String text = forReport(v);
+        return text != null && !text.contains("не указана");
+    }
+
+    /**
+     * Рублёвая вилка, ниже которой месячная зарплата не бывает: «от 500 до 2 000 ₽» в посте 3135
+     * (ВК, 19.12.2026) — ставка за выпуск ролика, напечатанная как зарплата месяца.
+     */
+    static final int MONTHLY_FLOOR_RUB = 10_000;
+
+    /**
+     * Ставка за единицу работы вместо месячной зарплаты. Единицу ищем в формулировке вида
+     * «за выпуск», «за каждый ролик», «в смену», «/час»: объявление обязано назвать период само,
+     * иначе цифра в пост не идёт.
+     */
+    private static final java.util.regex.Pattern PERIOD_UNIT = java.util.regex.Pattern.compile(
+        "(?iu)(?:(?:за|в)\\s+(?:кажд(?:ый|ую|ое)?\\s+|\\d+\\s+|одн(?:ый|у|ая)\\s+)?|/\\s*)"
+            + "(час|смен\\w*|выпуск\\w*|ролик\\w*|видео|проект\\w*|стать\\w*|текст\\w*|пост\\w*|сторис"
+            + "|кадр\\w*|урок\\w*|занят\\w*|заявк\\w*|заказ\\w*|перевод\\w*|монтаж\\w*|съёмк\\w*|съемк\\w*)");
+
+    /** Единица в том виде, в каком её принято писать в объявлении о зарплате. */
+    private static String periodLabel(String unit) {
+        String u = unit.toLowerCase(java.util.Locale.ROOT);
+        if (u.startsWith("час")) return "в час";
+        if (u.startsWith("смен")) return "за смену";
+        if (u.startsWith("занят")) return "за занятие";
+        if (u.startsWith("заявк")) return "за заявку";
+        if (u.startsWith("стать")) return "за статью";
+        if (u.startsWith("съёмк") || u.startsWith("съемк")) return "за съёмку";
+        if (u.startsWith("монтаж")) return "за монтаж";
+        return "за " + u;
+    }
+
+    private static boolean isPerUnit(Vacancy v) {
+        String currency = v.getCurrency();
+        boolean rub = currency == null || "RUR".equals(currency) || "RUB".equals(currency);
+        long top = Math.max(orZero(v.getSalaryFrom()), orZero(v.getSalaryTo()));
+        return rub && top > 0 && top < MONTHLY_FLOOR_RUB;
+    }
+
+    private static String periodMarker(Vacancy v) {
+        String haystack = (v.getTitle() == null ? "" : v.getTitle()) + " "
+            + (v.getDescription() == null ? "" : v.getDescription());
+        java.util.regex.Matcher m = PERIOD_UNIT.matcher(haystack);
+        return m.find() ? periodLabel(m.group(1)) : null;
+    }
+
+    private static long orZero(Integer value) {
+        return value == null || value < 0 ? 0 : value;
     }
 
     public static boolean hasSalary(Vacancy v) {
@@ -54,20 +114,32 @@ public final class SalaryFormatter {
     }
 
     private static String range(Vacancy v) {
-        return range(v, null);
+        return range(v, null, false);
     }
 
     private static String range(Vacancy v, CurrencyRateService rates) {
+        return range(v, rates, false);
+    }
+
+    /**
+     * @param rounded округлить до тысяч вниз — для публичных постов. hh отдаёт вычисленные вилки
+     *                («от 92 700 ₽», «до 103 050 ₽» — таких в опубликованных карточках 34): в ленте
+     *                это выглядит как выдуманная моделью цифра, а округление вниз не обещает сумму
+     *                выше реальной.
+     */
+    private static String range(Vacancy v, CurrencyRateService rates, boolean rounded) {
         boolean hasFrom = v.getSalaryFrom() != null && v.getSalaryFrom() > 0;
         boolean hasTo = v.getSalaryTo() != null && v.getSalaryTo() > 0;
         if (!hasFrom && !hasTo) return null;
+        Integer from = rounded ? roundDown(v.getSalaryFrom()) : v.getSalaryFrom();
+        Integer to = rounded ? roundDown(v.getSalaryTo()) : v.getSalaryTo();
         StringBuilder sb = new StringBuilder();
-        if (hasFrom && hasTo && v.getSalaryFrom().equals(v.getSalaryTo())) {
+        if (from != null && to != null && from.equals(to)) {
             // «от 1 500 до 1 500» — так hh и Telegram-посты передают фиксированную сумму
-            sb.append(THOUSANDS.format(v.getSalaryFrom()));
+            sb.append(THOUSANDS.format(from));
         } else {
-            if (hasFrom) sb.append("от ").append(THOUSANDS.format(v.getSalaryFrom()));
-            if (hasTo) sb.append(hasFrom ? " до " : "до ").append(THOUSANDS.format(v.getSalaryTo()));
+            if (from != null) sb.append("от ").append(THOUSANDS.format(from));
+            if (to != null) sb.append(from != null ? " до " : "до ").append(THOUSANDS.format(to));
         }
         String currency = v.getCurrency();
         if (currency != null && !currency.isBlank()) {
@@ -75,6 +147,12 @@ public final class SalaryFormatter {
             appendRubEquivalent(sb, v, rates, currency, hasFrom, hasTo);
         }
         return sb.toString();
+    }
+
+    /** Округление вниз до 1000; суммы меньше 10 000 не трогаем (там важна точность ставки). */
+    private static Integer roundDown(Integer value) {
+        if (value == null || value <= 0 || value < 10_000 || value % 1000 == 0) return value;
+        return value / 1000 * 1000;
     }
 
     private static void appendRubEquivalent(StringBuilder sb, Vacancy v, CurrencyRateService rates,

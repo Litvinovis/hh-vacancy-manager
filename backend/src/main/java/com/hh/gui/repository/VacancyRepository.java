@@ -1345,6 +1345,12 @@ public class VacancyRepository {
         out.put("отклонено после чтения полного описания", intOf(row.get("ai_no")));
         out.put("отмечено как обман", intOf(row.get("fraud")));
         out.put("одобрено", intOf(row.get("approved")));
+        // Разница «собрано» и суммы исходов (живой пост 15.12.2026: 2 294 против 1320+267+622+67)
+        // — вакансии, до которых модель ещё не дошла. Без этой строки «прозрачная» цифра в статье
+        // не сходится, и читатель, который сложил пункты, видит ошибку в нашем же отчёте.
+        int decided = intOf(row.get("prescreen_no")) + intOf(row.get("ai_no"))
+            + intOf(row.get("fraud")) + intOf(row.get("approved"));
+        out.put("ещё не разобрано моделью", Math.max(0, intOf(row.get("collected")) - decided));
         out.put("опубликовано в Telegram-канале", telegram == null ? 0 : telegram);
         out.put("опубликовано ВКонтакте (постами и в подборках)", vk == null ? 0 : vk);
         return out;

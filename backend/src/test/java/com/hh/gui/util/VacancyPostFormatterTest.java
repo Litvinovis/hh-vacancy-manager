@@ -209,4 +209,76 @@ class VacancyPostFormatterTest {
         assertTrue(VacancyPostFormatter.hasApplyLine(telegramSelfLinked("Отклик: hr@studio.ru")));
         assertTrue(VacancyPostFormatter.hasApplyLine(hhLinked()));
     }
+
+    // ═══════ добавлено 19.12.2026 по итогам аудита ленты ═══════
+
+    @Test
+    void publicPost_personalEmployer_shownAsPrivateEmployerNotFio() {
+        // 170 из 605 опубликованных карточек называли работодателем ФИО («Серебрякова Лариса
+        // Сергеевна») — это контактное лицо из hh, а не компания: в ленте выглядит как скам,
+        // а статьи тот же случай уже называют «частный работодатель».
+        Vacancy v = hhLinked();
+        v.setCompany("Серебрякова Лариса Сергеевна");
+        String post = VacancyPostFormatter.publicPost(v);
+        assertTrue(post.contains("частный работодатель"), post);
+        assertFalse(post.contains("Серебрякова"), post);
+
+        v.setCompany("Морковин Д. И.");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("частный работодатель"), VacancyPostFormatter.publicPost(v));
+
+        v.setCompany("Голасо - детский футбольный клуб");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("Голасо"), VacancyPostFormatter.publicPost(v));
+    }
+
+    @Test
+    void publicPost_noveltyRestatingTitle_dropsTheLine() {
+        // «🟡 Стандартная бухгалтерия» под заголовком «Бухгалтер по расчёту заработной платы»:
+        // цвет уже говорит «обычная», строка только множит одинаковые блоки (315 из 604 карточек)
+        Vacancy v = hhLinked();
+        v.setTitle("Бухгалтер по расчёту заработной платы");
+        v.setNoveltyColor("yellow");
+        v.setNoveltyNote("стандартная бухгалтерия");
+        assertFalse(VacancyPostFormatter.publicPost(v).contains("🟡"), VacancyPostFormatter.publicPost(v));
+
+        v.setNoveltyNote("работа с маркированными товарами");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("🟡 Работа с маркированными товарами"),
+            VacancyPostFormatter.publicPost(v));
+    }
+
+    @Test
+    void publicPost_englishWordFromDescription_survives() {
+        Vacancy v = hhLinked();
+        v.setDescription("Ведение клиентов в amoCRM, отчётность в Excel");
+        v.setAiReason("вести клиентов в amoCRM");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("вести клиентов в amoCRM"),
+            VacancyPostFormatter.publicPost(v));
+    }
+
+    @Test
+    void publicPost_inventedEnglishWord_dropsReasonLine() {
+        Vacancy v = hhLinked();
+        v.setDescription("Отклик: hr@kursova.ru");
+        v.setAiReason("analyze suppliers and salary growth");
+        assertFalse(VacancyPostFormatter.publicPost(v).contains("💡"), VacancyPostFormatter.publicPost(v));
+    }
+
+    @Test
+    void publicPost_hhUrl_isCleanedOfRegionAndTrackingParam() {
+        // Ссылки в канале были живые: https://ufa.hh.ru/vacancy/140520678?hhtmFrom=vacancy_search_list
+        Vacancy v = hhLinked();
+        v.setUrl("https://ufa.hh.ru/vacancy/140520678?hhtmFrom=vacancy_search_list");
+
+        String post = VacancyPostFormatter.publicPost(v);
+        assertTrue(post.contains("href=\"https://hh.ru/vacancy/140520678\""), post);
+        assertFalse(post.contains("hhtmFrom"), post);
+        assertFalse(post.contains("ufa."), post);
+    }
+
+    @Test
+    void reportEntry_rejectedReason_hasNoEmptyMarkerLine() {
+        // В личном дайджесте при отбракованном reason оставалась строка «💡» без текста
+        Vacancy v = hhLinked();
+        v.setAiReason("анализ и数字-управление");
+        assertFalse(VacancyPostFormatter.reportEntry(v).contains("💡"), VacancyPostFormatter.reportEntry(v));
+    }
 }

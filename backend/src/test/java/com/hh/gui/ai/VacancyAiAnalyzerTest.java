@@ -399,6 +399,38 @@ class VacancyAiAnalyzerTest {
         return (List<VacancyAiAnalyzer.AiResult>) method.invoke(analyzer, json, List.of());
     }
 
+    /** Тот же разбор, но с вакансией в батче — чтобы проверить белый список латиницы по объявлению. */
+    @SuppressWarnings("unchecked")
+    private List<VacancyAiAnalyzer.AiResult> parseResponseOk(String json, List<Vacancy> vacancies) throws Exception {
+        var method = VacancyAiAnalyzer.class.getDeclaredMethod("parseResponse", String.class, List.class);
+        method.setAccessible(true);
+        return (List<VacancyAiAnalyzer.AiResult>) method.invoke(analyzer, json, vacancies);
+    }
+
+    private String contentArray(String itemsJson) {
+        return "{\"choices\":[{\"message\":{\"content\":\"" + itemsJson.replace("\"", "\\\"") + "\"}}]}";
+    }
+
+    @Test
+    void parseResponse_inventedEnglishWord_dropsField_keepsVacancyBrand() throws Exception {
+        // Живые случаи 19–23.11.2026 в строках канала: выдуманное моделью «salary»/«positions»
+        // проходило проверку, потому что раньше смотрели только на смесь алфавитов в слове.
+        Vacancy v = new Vacancy();
+        v.setHhId("555"); v.setTitle("Менеджер маркетплейсов"); v.setCompany("Ромашка");
+        v.setDescription("Работа в amoCRM, настройка рекламы на Wildberries");
+
+        String ok = "[{\"id\":\"555\",\"score\":80,\"verdict\":\"yes\",\"reason\":\"настраивать рекламу в amoCRM\","
+            + "\"noveltyColor\":\"yellow\",\"noveltyNote\":\"одинаковые кампании каждый день\"}]";
+        List<VacancyAiAnalyzer.AiResult> kept = parseResponseOk(contentArray(ok), List.of(v));
+        assertEquals("настраивать рекламу в amoCRM", kept.get(0).reason());
+
+        String leak = "[{\"id\":\"555\",\"score\":80,\"verdict\":\"yes\",\"reason\":\"manage salary growth\","
+            + "\"noveltyColor\":\"yellow\",\"noveltyNote\":\"positions offer remote work\"}]";
+        List<VacancyAiAnalyzer.AiResult> cleaned = parseResponseOk(contentArray(leak), List.of(v));
+        assertEquals("", cleaned.get(0).reason(), "английскую фразу в базу не пишем");
+        assertEquals("", cleaned.get(0).noveltyNote());
+    }
+
     @Test
     void parseResponse_arrayWithNonObjectItem_skipsItInsteadOfThrowing() throws Exception {
         // Observed live: model returned a bare array of ID strings instead of

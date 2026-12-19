@@ -335,6 +335,8 @@ CREATE TABLE IF NOT EXISTS vk_articles (
     published_at TEXT DEFAULT NULL,
     vk_post_id TEXT DEFAULT NULL,
     created_at TEXT NOT NULL,
-    tg_status TEXT DEFAULT NULL                 -- дубль в Telegram: pending | sent
+    tg_status TEXT DEFAULT NULL,                -- дубль в Telegram: pending | sent
+    gen_attempts INTEGER DEFAULT 0,             -- сколько раз модель не дала годный текст
+    publish_attempts INTEGER DEFAULT 0          -- сколько раз стену VK не удалось постить
 );
 CREATE INDEX IF NOT EXISTS idx_vk_articles_topic ON vk_articles(topic_key, published_at);

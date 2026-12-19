@@ -48,6 +48,14 @@ class ArticleGeneratorTest {
         return a;
     }
 
+    /**
+     * Провал генерации обновляет строку (счётчик попыток), поэтому проверяем не «запись не
+     * тронута», а статус: статья обязана остаться planned, иначе тема потеряна для плана.
+     */
+    private static void assertStillPlanned(List<VkArticle> updated, String why) {
+        assertTrue(updated.stream().allMatch(a -> "planned".equals(a.getStatus())), why);
+    }
+
     @Test
     void dataBackedTopic_promptCarriesRealFacts_andBodyIsSaved() {
         FakeAnalyzer ai = new FakeAnalyzer(); FakeArticles arts = new FakeArticles();
@@ -67,7 +75,7 @@ class ArticleGeneratorTest {
         FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("resume_remote", "article"));
         int done = new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22");
         assertEquals(0, done);
-        assertTrue(arts.updated.isEmpty(), "провал модели не должен помечать статью failed — попробуем позже");
+        assertStillPlanned(arts.updated, "провал модели не должен помечать статью failed — попробуем позже");
     }
 
     @Test
@@ -109,7 +117,7 @@ class ArticleGeneratorTest {
         FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("resume_remote", "article"));
 
         assertEquals(0, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22"));
-        assertTrue(arts.updated.isEmpty(), "испорченный текст не сохраняем — следующий тик попросит заново");
+        assertStillPlanned(arts.updated, "испорченный текст не сохраняем — следующий тик попросит заново");
     }
 
     @Test
@@ -210,7 +218,7 @@ class ArticleGeneratorTest {
         FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("week_digest", "article"));
 
         assertEquals(0, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22"));
-        assertTrue(arts.updated.isEmpty(), "1566 в фактах нет — текст не сохраняем, следующий тик попросит заново");
+        assertStillPlanned(arts.updated, "1566 в фактах нет — текст не сохраняем, следующий тик попросит заново");
     }
 
     @Test
@@ -289,7 +297,7 @@ class ArticleGeneratorTest {
         arts.toGenerate.add(plannedSeo("seo_assistant"));
 
         assertEquals(0, new ArticleGenerator(arts, vac, ai).generateDue("2026-09-28"));
-        assertTrue(arts.updated.isEmpty());
+        assertStillPlanned(arts.updated, "сумма вне фактов — обзор остаётся planned, а не failed");
     }
 
     @Test
@@ -300,6 +308,125 @@ class ArticleGeneratorTest {
         arts.toGenerate.add(plannedSeo("seo_marketplace"));
 
         assertEquals(0, new ArticleGenerator(arts, vac, ai).generateDue("2026-09-28"));
-        assertTrue(arts.updated.isEmpty());
+        assertStillPlanned(arts.updated, "испорченный обзор не помечаем failed — попробуем позже");
+    }
+
+    // ═══════ добавлено 19.12.2026 по итогам аудита опубликованных постов ═══════
+
+    @Test
+    void article_modelMarkup_strippedFromBody() {
+        // Пост 2673 (19.11.2026) вышел на стену ВК с 16 звёздочками `**` и нумерованным
+        // списком: стена печатает разметку как есть.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Вакансии делятся на типы.\n\n1. **Контент-менеджер** — планирование и отчёты.\n"
+            + "2. ## Видеограф — съёмка и монтаж.\n\n" + "х".repeat(400) + "\n\nА вы как думаете?";
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("content_roles", "article"));
+
+        new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22");
+        String body = arts.updated.get(0).getBody();
+        assertTrue(!body.contains("**"), body);
+        assertTrue(!body.contains("##"), body);
+        assertTrue(body.contains("Контент-менеджер — планирование"), body);
+    }
+
+    @Test
+    void weekDigest_factsHeaderCarriesNoFormatInstruction() {
+        // Живые посты TG 2109 (10.12) и TG 2143 (15.12): «За последние 7 дней (что: сколько):»
+        // — служебная пометка формата ушла в канал дословно.
+        FakeAnalyzer ai = new FakeAnalyzer(); FakeArticles arts = new FakeArticles();
+        arts.toGenerate.add(planned("week_digest", "article"));
+        new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22");
+
+        assertTrue(!ai.lastPrompt.contains("(что: сколько)"), ai.lastPrompt);
+
+        FakeAnalyzer ai2 = new FakeAnalyzer(); FakeArticles arts2 = new FakeArticles();
+        arts2.toGenerate.add(planned("top_professions_week", "article"));
+        new ArticleGenerator(arts2, new FakeVacancies(), ai2).generateDue("2026-09-22");
+        assertTrue(!ai2.lastPrompt.contains("(название: сколько раз)"), ai2.lastPrompt);
+    }
+
+    @Test
+    void rejectReason_bareSalary_shownSpacedInFacts() {
+        // В посте 3012 (10.12) читатель видел «зарплата 40000 низкая для аналитика» — строку
+        // внутреннего лога. В фактах сумма должна быть уже в печатном виде.
+        FakeAnalyzer ai = new FakeAnalyzer(); FakeVacancies vac = new FakeVacancies() {
+            @Override public List<String> recentRejectReasons(int limit) {
+                return List.of("Прескрининг: зарплата 40000 низкая для аналитика");
+            }
+        };
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("rejected_reasons", "article"));
+        new ArticleGenerator(arts, vac, ai).generateDue("2026-09-22");
+
+        assertTrue(ai.lastPrompt.contains("зарплата 40 000 низкая"), ai.lastPrompt);
+    }
+
+    @Test
+    void rejectReasons_cappedAtSix() {
+        FakeAnalyzer ai = new FakeAnalyzer(); FakeVacancies vac = new FakeVacancies() {
+            @Override public List<String> recentRejectReasons(int limit) {
+                return List.of("одна", "две", "три", "четыре", "пять", "шесть", "семь", "восемь");
+            }
+        };
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("rejected_reasons", "article"));
+        new ArticleGenerator(arts, vac, ai).generateDue("2026-09-22");
+        for (String kept : List.of("одна", "две", "три", "четыре", "пять", "шесть")) {
+            assertTrue(ai.lastPrompt.contains("- " + kept), kept + " пропала: " + ai.lastPrompt);
+        }
+        assertTrue(!ai.lastPrompt.contains("- семь"), "лишние причины не должны плодить простыню");
+    }
+
+    @Test
+    void garbledTextAttempts_areCountedAndReleaseTopicAfterCap() {
+        // Без потолка попыток тема, на которой модель упорно выдаёт английский мусор, оставалась
+        // planned вечно: topicsUsedSince исключает из плана только failed.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Некоторое время positions offer salary удалёнка интересна. " + "х".repeat(400);
+        FakeArticles arts = new FakeArticles(); VkArticle article = planned("resume_remote", "article");
+        arts.toGenerate.add(article);
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), ai);
+
+        for (int i = 1; i < ArticleGenerator.MAX_GENERATION_ATTEMPTS; i++) {
+            assertEquals(0, gen.generateDue("2026-09-22"), "попытка " + i);
+            assertEquals("planned", article.getStatus(), "попытка " + i + " не должна снимать тему с плана");
+            assertEquals(i, article.getGenAttempts());
+        }
+        assertEquals(0, gen.generateDue("2026-09-22"));
+        assertEquals("failed", article.getStatus(), "после потолка тема освобождается для переплана");
+    }
+
+    @Test
+    void generationGiveUp_alertsOwner() {
+        // Раньше такой отказ был виден только в journalctl: неделя ленты без статьи молча
+        // пустовала. Теперь владельцу уходит строка в Telegram.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Некоторое время positions offer salary удалёнка интересна. " + "х".repeat(400);
+        FakeArticles arts = new FakeArticles(); VkArticle article = planned("resume_remote", "article");
+        arts.toGenerate.add(article);
+        List<String> alerts = new ArrayList<>();
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), ai);
+        gen.setTelegramNotifier(new com.hh.gui.service.TelegramNotifier() {
+            @Override public boolean send(String message) { alerts.add(message); return true; }
+        });
+
+        for (int i = 0; i < ArticleGenerator.MAX_GENERATION_ATTEMPTS; i++) {
+            gen.generateDue("2026-09-22");
+        }
+        assertEquals(1, alerts.size(), "одно оповещение на исчерпание попыток: " + alerts);
+        assertTrue(alerts.get(0).contains(article.getTitle()), alerts.get(0));
+    }
+
+    @Test
+    void employerNameFromFacts_survivesLatinCheck() {
+        // «Garden Hotel & Spa» — работодатель из фактов; проверка латиницы не должна его убивать,
+        // иначе обзоры с именами компаний перестанут генерироваться вовсе.
+        FakeAnalyzer ai = new FakeAnalyzer(); FakeVacancies vac = new FakeVacancies();
+        vac.approved.add(vacancy("Менеджер маркетплейсов", "Garden Hotel & Spa", 80000, "реклама в Google"));
+        for (int i = 0; i < 4; i++) vac.approved.add(vacancy("Менеджер маркетплейсов " + i, "Ромашка", 70000 + i * 1000, "реклама"));
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(plannedSeo("seo_marketplace"));
+        ai.reply = "Вакансии ведут менеджеры маркетплейсов: например, в Garden Hotel & Spa нужен специалист "
+            + "с опытом рекламы в Google и знанием Wildberries. " + "х".repeat(400) + "\n\nА вы как думаете?";
+
+        assertEquals(1, new ArticleGenerator(arts, vac, ai).generateDue("2026-09-28"));
+        assertEquals("generated", arts.updated.get(0).getStatus());
     }
 }

@@ -68,18 +68,21 @@ public class ArticleGenerator {
                 // Не failed: следующий тик попробует снова, а провал модели на одной статье не
                 // должен вычёркивать тему из плана
                 log.warn("Статья id={} «{}»: модель не вернула текст, попробуем позже", a.getId(), topic.title());
+                giveUpAfterRetries(a, "модель не ответила");
                 continue;
             }
             // Та же проверка, что у обзоров: статьи шли в ВК как есть, и «полусRemote», «с periodic
             // выездом» вышли в посте 08.10.2026
-            text = com.hh.gui.util.AiText.clean(text);
+            text = com.hh.gui.util.AiText.clean(text, allowedLatin(facts, topic.title(), topic.brief()));
             if (text == null) {
                 log.warn("Статья id={} «{}»: модель вернула испорченный текст, попробуем позже", a.getId(), topic.title());
+                giveUpAfterRetries(a, "испорченный текст");
                 continue;
             }
             List<Long> wrong = facts == null ? List.of() : unsupportedNumbers(text, facts);
             if (!wrong.isEmpty()) {
                 log.warn("Статья id={} «{}»: в тексте суммы, которых нет в фактах ({}), попробуем позже", a.getId(), topic.title(), wrong);
+                giveUpAfterRetries(a, "числа вне фактов " + wrong);
                 continue;
             }
             a.setBody(articlePost(text));
@@ -90,6 +93,78 @@ public class ArticleGenerator {
             done++;
         }
         return done;
+    }
+
+    /**
+     * Сколько раз просить модель по одной статье, прежде чем сдаться. Без потолка статья,
+     * на которой модель упорно выдаёт английский мусор, остаётся в статусе planned вечно:
+     * планировщик тем не повторяет только failed (см. VkArticleRepository.topicsUsedSince),
+     * поэтому слот темы блокировался навсегда — при ужесточившейся проверке текста это
+     * стало бы молчаливой дырой в контент-плане.
+     */
+    static final int MAX_GENERATION_ATTEMPTS = 4;
+
+    /**
+     * После {@link #MAX_GENERATION_ATTEMPTS} попыток статья помечается failed — иначе она
+     * вечно занимает место в плане, которое планировщик больше не предложит.
+     *
+     * Оповещение владельца — потому что до сих пор такая статья просто молча не выходила:
+     * строку «модель вернула испорченный текст» видно только в `journalctl`, а потерянная
+     * неделя контента в ленте незаметна (в канале 5 подписчиков и никто не жалобится).
+     */
+    void giveUpAfterRetries(VkArticle a, String why) {
+        int attempts = (a.getGenAttempts() == null ? 0 : a.getGenAttempts()) + 1;
+        a.setGenAttempts(attempts);
+        if (attempts < MAX_GENERATION_ATTEMPTS) {
+            articles.update(a);
+            return;
+        }
+        a.setStatus("failed");
+        articles.update(a);
+        log.warn("Статья id={} «{}»: {} попытки генерации не дали текста ({}), тема освобождена для плана",
+            a.getId(), a.getTitle(), attempts, why);
+        alertOwner("⚠️ Контент-план: статья «" + a.getTitle() + "» не сгенерирована за "
+            + attempts + " попытки (" + why + "). Тема вернётся в план следующей, но слот дня пуст.");
+    }
+
+    /** Оповещение о молчаливых отказах; null в тестах и без Telegram-конфига. */
+    private com.hh.gui.service.TelegramNotifier telegramNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTelegramNotifier(com.hh.gui.service.TelegramNotifier telegramNotifier) {
+        this.telegramNotifier = telegramNotifier;
+    }
+
+    private void alertOwner(String text) {
+        if (telegramNotifier == null) return;
+        try {
+            telegramNotifier.send(text);
+        } catch (Exception e) {
+            log.warn("Оповещение о отказе генерации не отправлено: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Латинские слова, которым место в статье: названия компаний, сервисов и профессий из
+     * фактов и из темы. Придуманное моделью английское слово в список не попадает — именно
+     * так в посте 2742 осталось «Some positions offer a fixed remote salary of 80 000 rubles».
+     */
+    static java.util.Set<String> allowedLatin(String facts, String... extra) {
+        if (facts == null && extra.length == 0) return java.util.Set.of();
+        String[] sources = new String[extra.length + (facts == null ? 0 : 1)];
+        int i = 0;
+        if (facts != null) sources[i++] = facts;
+        System.arraycopy(extra, 0, sources, i, extra.length);
+        return com.hh.gui.util.AiText.latinTokens(sources);
+    }
+
+    /** Названия и работодатели вакансий темы — они легальны в тексте обзора как примеры. */
+    private static String vacancyNames(List<com.hh.gui.model.Vacancy> matched) {
+        StringBuilder sb = new StringBuilder();
+        for (com.hh.gui.model.Vacancy v : matched) {
+            sb.append(v.getTitle()).append(' ').append(v.getCompany()).append('\n');
+        }
+        return sb.toString();
     }
 
     String prompt(ContentTopics.Topic topic) {
@@ -111,6 +186,8 @@ public class ArticleGenerator {
         }
         sb.append("ТРЕБОВАНИЯ К ТЕКСТУ:\n")
           .append("- 700–1100 символов, обычный текст без разметки.\n")
+          .append("- Пиши по-русски. Иностранное слово уместно только если это название компании, ")
+          .append("сервиса или инструмента из фактов; «salary», «employer», «some positions» и подобное — ошибка.\n")
           .append("- Первая строка — цепляющая, по делу, без кликбейта; она видна в ленте до «Показать полностью».\n")
           .append("- Живой разговорный язык, короткие абзацы, конкретика вместо общих слов.\n")
           .append("- Никаких списков из эмодзи, максимум один эмодзи на весь текст или ни одного.\n")
@@ -144,7 +221,27 @@ public class ArticleGenerator {
      * «#удалёнкаБезОпыта», с «ё» — и дописывала их и отдельной строкой, и в хвост последней фразы.
      */
     static String articlePost(String modelText) {
-        return withoutHashtags(withoutPreamble(modelText)) + "\n\n" + ARTICLE_HASHTAGS;
+        return withoutHashtags(withoutPreamble(stripMarkup(modelText))) + "\n\n" + ARTICLE_HASHTAGS;
+    }
+
+    /**
+     * Живой случай 19.11.2026: обзор «Кто нужен в контенте» (пост 2673) ушёл на стену ВК с
+     * нумерованным списком и 16 звёздочками `**` — стена печатает их как есть, и вместо
+     * жирного названия читатель видит мусор. Стены ВК и Telegram-статьи (после escapeHtml)
+     * разметки не знают, поэтому срезаем маркёры, оставляя текст.
+     */
+    static String stripMarkup(String text) {
+        if (text == null) return null;
+        return text
+            .replaceAll("(?s)\\*\\*(.+?)\\*\\*", "$1")
+            .replaceAll("(?s)__(.+?)__", "$1")
+            .replaceAll("(?s)~~(.+?)~~", "$1")
+            // Заголовок в markdown — это «# » с пробелом; наши хэштеги («#удаленнаяработа»)
+            // добавляются после среза и не попадают под этот шаг
+            .replaceAll("#\\s+", "")
+            .replaceAll("\\[([^\\]]+)]\\((?:https?|ftp)://[^)]*\\)", "$1")
+            .replaceAll("(?m)^(\\s*)[*/\\u2022][ \\t]+", "$1")
+            .replaceAll("(?m)^[ \\t]+", "");
     }
 
     /**
@@ -183,13 +280,16 @@ public class ArticleGenerator {
         try {
             switch (topicKey) {
                 case "fraud_signs" -> {
-                    List<String> reasons = vacancies.recentFraudReasons(12);
+                    List<String> reasons = vacancies.recentFraudReasons(12).stream()
+                        .map(ArticleGenerator::prettyNumbers).distinct().limit(REJECT_REASONS_MAX).toList();
                     return reasons.isEmpty() ? "мошеннических вакансий за период не было"
-                        : "причины, по которым модель отметила вакансии как обман:\n- " + String.join("\n- ", reasons);
+                        : "причины, по которым модель отметила вакансии как обман (перескажи своими словами):\n- "
+                          + String.join("\n- ", reasons);
                 }
                 case "top_professions_week" -> {
                     Map<String, Integer> top = vacancies.topTitlesSince(daysAgo(7), 10);
-                    StringBuilder sb = new StringBuilder("самые частые названия вакансий за 7 дней (название: сколько раз):\n");
+                    // Без «(название: сколько раз)»: служебная пометка формата копировалась моделью в пост
+                    StringBuilder sb = new StringBuilder("самые частые названия вакансий за 7 дней:\n");
                     top.forEach((k, v) -> sb.append("- ").append(k).append(": ").append(v).append("\n"));
                     return sb.toString();
                 }
@@ -200,14 +300,19 @@ public class ArticleGenerator {
                     return sb.toString();
                 }
                 case "week_digest", "rejected_reasons", "how_we_select" -> {
-                    StringBuilder sb = new StringBuilder("за последние 7 дней (что: сколько):\n");
+                    // Заголовок без служебной пометки формата. Живые случаи 10.12 и 15.12.2026:
+                    // модель скопировала «за последние 7 дней (что: сколько):» дословно, и строка
+                    // вышла в канале (TG 2109, 2143) и на стене ВК (id53, id58) как часть текста.
+                    StringBuilder sb = new StringBuilder("за последние 7 дней:\n");
                     vacancies.weekFacts(daysAgo(7)).forEach((k, v) -> sb.append("- ").append(k).append(": ").append(num(v)).append("\n"));
                     sb.append("опубликовано меньше, чем одобрено: в канал идут лучшие по оценке и только с контактом для отклика\n");
                     List<String> reasons = vacancies.recentRejectReasons(15).stream()
                         .map(r -> r.startsWith(PRESCREEN_PREFIX) ? r.substring(PRESCREEN_PREFIX.length()) : r)
-                        .filter(r -> !r.isBlank()).distinct().limit(10).toList();
+                        .map(ArticleGenerator::prettyNumbers)
+                        .filter(r -> !r.isBlank()).distinct().limit(REJECT_REASONS_MAX).toList();
                     if (!reasons.isEmpty()) {
-                        sb.append("типичные причины отказа:\n- ").append(String.join("\n- ", reasons));
+                        sb.append("типичные причины отказа (перескажи их своими словами, коротко, без кавычек):\n- ")
+                          .append(String.join("\n- ", reasons));
                     }
                     return sb.toString();
                 }
@@ -253,17 +358,23 @@ public class ArticleGenerator {
         String text = analyzer.generateText(seoPrompt(topic, facts), MAX_TOKENS);
         if (text == null || text.length() < 300) {
             log.warn("Обзор id={} «{}»: модель не вернула текст, попробуем позже", a.getId(), topic.key());
+            giveUpAfterRetries(a, "модель не ответила");
             return false;
         }
-        text = com.hh.gui.util.AiText.clean(text);
+        // Работодателей и инструменты из фактов чистильщик должен узнавать: в обзоре поддержки
+        // легальны «BetBoom» и «Bitrix24», а «salary» и «employer» — нет
+        String material = facts + " " + topic.headline() + " " + topic.keywords() + " " + vacancyNames(matched);
+        text = com.hh.gui.util.AiText.clean(text, allowedLatin(material));
         if (text == null) {
             // Испорченный ответ: не публикуем, следующий тик попросит модель заново
             log.warn("Обзор id={} «{}»: модель вернула испорченный текст, попробуем позже", a.getId(), topic.key());
+            giveUpAfterRetries(a, "испорченный текст");
             return false;
         }
         List<Long> wrong = unsupportedNumbers(text, facts);
         if (!wrong.isEmpty()) {
             log.warn("Обзор id={} «{}»: в тексте суммы, которых нет в фактах ({}), попробуем позже", a.getId(), topic.key(), wrong);
+            giveUpAfterRetries(a, "числа вне фактов " + wrong);
             return false;
         }
         a.setBody(seoPost(text, topic));
@@ -299,6 +410,22 @@ public class ArticleGenerator {
     static String num(long n) {
         return String.format(java.util.Locale.ROOT, "%,d", n).replace(',', ' ');
     }
+
+    /**
+     * Сырая причина отказа из `ai_reason` печаталась в посте как есть: «зарплата 40000 низкая для
+     * аналитика», «работа в офисе Москве» — внутренний лог вместо текста для читателя. Числа
+     * приводим к виду фактов («40 000»), остальное правит модель — просьба переписать добавлена
+     * в заголовок блока.
+     */
+    static final int REJECT_REASONS_MAX = 6;
+
+    static String prettyNumbers(String reason) {
+        return BARE_NUMBER.matcher(reason).replaceAll(m -> num(Long.parseLong(m.group())));
+    }
+
+    /** Голые суммы из 4–6 цифр внутри текста (не дата и не часть большего числа). */
+    private static final java.util.regex.Pattern BARE_NUMBER =
+        java.util.regex.Pattern.compile("(?<![\\d.,])\\d{4,6}(?![\\d.,])");
 
     /** Число в тексте: «12 000» (обычный, неразрывный или узкий пробел между разрядами) или «12000». */
     private static final java.util.regex.Pattern NUMBER =
@@ -346,7 +473,10 @@ public class ArticleGenerator {
             .append(employerForFacts(v)).append(" — ")
             .append(com.hh.gui.util.SalaryFormatter.forReport(v)).append("\n"));
         sb.append("чем предстоит заниматься (кратко по вакансиям):\n");
-        matched.stream().map(v -> com.hh.gui.util.AiText.clean(v.getAiReason()))
+        // Белый список — латиница самой вакансии: иначе «вести клиентов в amoCRM» отбраковывалось
+        // здесь, хотя это легальное слово из объявления, и материал для обзора терял строку
+        matched.stream().map(v -> com.hh.gui.util.AiText.clean(v.getAiReason(),
+                com.hh.gui.util.AiText.latinTokens(v.getTitle(), v.getCompany(), v.getKeySkills(), v.getDescription())))
             .filter(r -> r != null && !r.isBlank()).distinct().limit(10)
             .forEach(r -> sb.append("- ").append(r).append("\n"));
         return sb.toString();
@@ -364,7 +494,7 @@ public class ArticleGenerator {
 
     /** Текст модели + призыв вступить + хэштеги; хэштеги модели срезаются, чтобы не было дублей. */
     static String seoPost(String modelText, SeoTopics.Topic topic) {
-        String body = withoutHashtags(withoutPreamble(modelText));
+        String body = withoutHashtags(withoutPreamble(stripMarkup(modelText)));
         return body + "\n\n" + SEO_CALL_TO_ACTION + "\n\n"
             + "#удаленнаяработа #работанадому " + topic.hashtag();
     }
