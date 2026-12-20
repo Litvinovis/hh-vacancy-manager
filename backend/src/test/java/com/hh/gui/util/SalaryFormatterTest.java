@@ -76,4 +76,65 @@ class SalaryFormatterTest {
         assertEquals("1 500 $", SalaryFormatter.forReport(vacancy(1500, 1500, "USD")));
         assertEquals("до 50 000 ₽", SalaryFormatter.forReport(vacancy(null, 50000, "RUR")));
     }
+
+    // ═══════ добавлено 19.12.2026 по итогам аудита ленты ═══════
+
+    @Test
+    void forReport_rubleRange_roundedDownToThousands() {
+        // 34 опубликованные карточки с «от 92 700 ₽» и «до 103 050 ₽»: hh отдаёт вычисленные
+        // вилки, и в ленте они выглядят как выдуманная моделью цифра. Округление вниз ничего
+        // не обещает сверх реального минимума.
+        assertEquals("от 92 000 до 250 000 ₽", SalaryFormatter.forReport(vacancy(92700, 250650, "RUR")));
+        assertEquals("до 103 000 ₽", SalaryFormatter.forReport(vacancy(null, 103050, "RUR")));
+        assertEquals("от 80 000 ₽", SalaryFormatter.forReport(vacancy(80000, null, "RUR")), "круглое не трогаем");
+    }
+
+    @Test
+    void forPrompt_staysExact_roundingIsPublicPostsOnly() {
+        // Модель обязана видеть точную вилку: на ней держится вердикт «завышенная зарплата»
+        assertEquals("от 92 700 до 250 650 ₽", SalaryFormatter.forPrompt(vacancy(92700, 250650, "RUR")));
+    }
+
+    @Test
+    void forReport_ratePerUnit_labelsPeriodFromVacancyText() {
+        // Пост 3135 (ВК, 19.12): «Видеомонтажёр Reels — от 500 до 2 000 ₽» — ставка за выпуск,
+        // напечатанная как месячная зарплата
+        Vacancy v = vacancy(500, 2000, "RUR");
+        v.setTitle("Видеомонтажёр Reels");
+        v.setDescription("Оплата за каждый выпуск, 2–3 ролика в неделю");
+        assertEquals("от 500 до 2 000 ₽ за выпуск", SalaryFormatter.forReport(v));
+    }
+
+    @Test
+    void forReport_smallRateWithoutPeriod_notPublishedAsSalary() {
+        Vacancy v = vacancy(500, 2000, "RUR");
+        v.setTitle("Монтажёр");
+        v.setDescription("Монтаж коротких видео");
+        assertEquals("з/п не указана", SalaryFormatter.forReport(v));
+        assertFalse(SalaryFormatter.showsSalary(v), "фильтр канала не должен пропустить такую карточку");
+    }
+
+    @Test
+    void showsSalary_distinguishesOrdinaryRangeFromHiddenRate() {
+        assertTrue(SalaryFormatter.showsSalary(vacancy(80000, 120000, "RUR")));
+        assertFalse(SalaryFormatter.showsSalary(vacancy(null, null, "RUR")));
+    }
+
+    @Test
+    void zeroBound_isAbsentNotZero() {
+        // Регрессия собственного округления (19.12.2026): в базе 447 строк с salary_to=0 при
+        // salary_from>0 и 23 обратных — на стене ВК прочиталось «от 50 000 до 0 ₽» (пост 3142)
+        // и «от 0 до 120 000 ₽» (пост 3148).
+        assertEquals("от 50 000 ₽", SalaryFormatter.forReport(vacancy(50000, 0, "RUR")));
+        assertEquals("до 120 000 ₽", SalaryFormatter.forReport(vacancy(0, 120000, "RUR")));
+        assertEquals("от 50 000 ₽", SalaryFormatter.forPrompt(vacancy(50000, 0, "RUR")));
+        assertEquals("з/п не указана", SalaryFormatter.forReport(vacancy(0, 0, "RUR")));
+        assertFalse(SalaryFormatter.showsSalary(vacancy(0, 0, "RUR")));
+    }
+
+    @Test
+    void roundingDoesNotInventTheMissingBound() {
+        assertEquals("от 92 000 ₽", SalaryFormatter.forReport(vacancy(92700, 0, "RUR")));
+        assertEquals("до 250 000 ₽", SalaryFormatter.forReport(vacancy(0, 250650, "RUR")));
+    }
 }

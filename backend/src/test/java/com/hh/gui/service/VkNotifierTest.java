@@ -315,6 +315,19 @@ class VkNotifierTest {
     }
 
     @Test
+    void uploadWallPhoto_http404_isTransientNotFatal() {
+        // Живой случай 16.12.2026: подряд «пустое photo → 500 → 404» на трёх разных узлах
+        // за 5 с; 404 как фатальный обрывал ещё не использованные попытки с новым upload_url.
+        ReflectionTestUtils.setField(notifier, "photoUploadToken", "STATIC_USER_TOKEN");
+        uploadHttpStatuses = new int[]{404, 200};
+
+        assertEquals("photo-123456789_42", notifier.uploadWallPhoto(new byte[]{1}, "card.png"));
+        assertEquals(2, uploads.get(), "404 — сбой узла, следующая попытка на свежем url");
+        assertEquals(java.util.List.of(1500L), sleeps);
+        assertNotNull(lastSaveWallPhotoBody.get());
+    }
+
+    @Test
     void uploadWallPhoto_disconnectedUpload_retriesWithFreshUploadUrl() {
         ReflectionTestUtils.setField(notifier, "photoUploadToken", "STATIC_USER_TOKEN");
         disconnectFirstUploadServer = true;

@@ -39,6 +39,12 @@ public class VkArticleRepository {
         } catch (java.sql.SQLException e) {
             // колонку добавляет SchemaMigrator; до миграции её нет
         }
+        try {
+            a.setGenAttempts(rs.getInt("gen_attempts"));
+            a.setPublishAttempts(rs.getInt("publish_attempts"));
+        } catch (java.sql.SQLException e) {
+            // те же колонки attempts — на старой базе их до миграции нет
+        }
         return a;
     };
 
@@ -68,9 +74,9 @@ public class VkArticleRepository {
 
     public void update(VkArticle a) {
         jdbc.update("UPDATE vk_articles SET title=?, body=?, poll_options=?, status=?, generated_at=?, " +
-            "published_at=?, vk_post_id=? WHERE id=?",
+            "published_at=?, vk_post_id=?, gen_attempts=?, publish_attempts=? WHERE id=?",
             a.getTitle(), a.getBody(), a.getPollOptions(), a.getStatus(), a.getGeneratedAt(),
-            a.getPublishedAt(), a.getVkPostId(), a.getId());
+            a.getPublishedAt(), a.getVkPostId(), a.getGenAttempts(), a.getPublishAttempts(), a.getId());
     }
 
     /** Темы, публиковавшиеся или запланированные после даты — их планировщик не повторяет. */

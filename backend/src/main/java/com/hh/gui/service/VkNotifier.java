@@ -151,7 +151,14 @@ public class VkNotifier {
         if (extraAttachment != null && !extraAttachment.isBlank()) attachments += "," + extraAttachment;
         params.put("attachments", attachments);
         Map<?, ?> resp = call("wall.post", params);
-        if (resp == null) return null;
+        if (resp == null) {
+            // Опрос уже создан (polls.create прошёл), но на стену не попал — в сообществе
+            // остаётся сирота, который больше никто не опубликует. Без id в логе его не найти:
+            // случай id3 (26.09.2026) потерял опрос молча, а план больше его не вернул.
+            log.warn("VK: опрос «{}» создан (poll={}), но на стену не поставлен — сирота в списке опросов сообщества",
+                question, attachments);
+            return null;
+        }
         Object postId = ((Map<?, ?>) resp.get("response")).get("post_id");
         return postId instanceof Number n ? n.longValue() : null;
     }
@@ -200,7 +207,7 @@ public class VkNotifier {
      * на каждую попытку берём свежий upload_url (getWallUploadServer каждый раз выдаёт
      * другой узел) и ждём перед повтором — мгновенный повтор на тот же узел, как
      * показали логи 21.09, упирается в тот же отказ. Временные HTTP-отказы узла
-     * (405, 429, 5xx) проходят через тот же ограниченный цикл повторов.
+     * (404, 405, 429, 5xx) проходят через тот же ограниченный цикл повторов.
      */
     private Map<?, ?> uploadPngWithRetry(byte[] png, String fileName, String uploadToken) throws Exception {
         for (int attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
@@ -245,9 +252,11 @@ public class VkNotifier {
             }
             int code = conn.getResponseCode();
             if (code != 200) {
-                // В логах узлы загрузки возвращали 405/500: новый upload_url может выбрать
-                // рабочий узел. Повторяем только загрузку PNG, чтобы не дублировать посты.
-                if (code == 405 || code == 429 || (code >= 500 && code <= 599)) {
+                // В логах узлы загрузки возвращали 405/500, а 16.12.2026 — цепочку «пустое photo
+                // → 500 → 404» на трёх разных узлах за пять секунд: url живёт минуты и принадлежит
+                // узлу, 404 на свежем upload_url — тот же мёртвый узел, а не постоянный отказ.
+                // Повторяем только загрузку PNG, чтобы не дублировать посты.
+                if (code == 404 || code == 405 || code == 429 || (code >= 500 && code <= 599)) {
                     log.warn("Временный сбой VK upload: HTTP {}", code);
                     return null;
                 }

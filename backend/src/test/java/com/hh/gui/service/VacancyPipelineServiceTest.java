@@ -1157,6 +1157,92 @@ class VacancyPipelineServiceTest {
         assertEquals(1, notifier.sent.size(), "личный отчёт не фильтруется по компании/зарплате");
     }
 
+    // ── гейты публичного канала: зарплата и удалённость (19.12.2026) ──
+
+    @Test
+    void sendReport_publicWithoutSalary_droppedFromChannel() throws Exception {
+        // 27 опубликованных карточек шли с «💰 з/п не указана», хотя статья канала называет
+        // «нет зарплаты» типовой причиной отказа — читатель видел противоречие в нашем же правиле.
+        RuntimeConfig config = new RuntimeConfig();
+        config.setChannelNotificationsEnabled(true);
+        config.setChannelRequireSalary(true);
+        FakeSimilarityRepo repo = new FakeSimilarityRepo();
+        RecordingChannelNotifier notifier = new RecordingChannelNotifier();
+        VacancyPipelineService svc = service().repo(repo).notifier(notifier).config(config)
+            .featureFlags(new TogglableFlags()).build();
+
+        Vacancy candidate = vacancy("Менеджер по продажам", "Подходит", 85);
+        candidate.setId(73L);
+        candidate.setCompany("Ромашка");
+        candidate.setDescription("Обязанности: вести сделки");
+
+        sendReport(svc, List.of(candidate), publicJob());
+
+        assertEquals(0, notifier.sent.size(), "карточка без зарплаты в канал не идёт");
+        assertEquals(List.of(73L), repo.markedNotified, "отброшенная вакансия не должна вечно предлагаться снова");
+    }
+
+    @Test
+    void sendReport_salaryGateDisabled_keepsVacancy() throws Exception {
+        RuntimeConfig config = new RuntimeConfig();
+        config.setChannelNotificationsEnabled(true);
+        config.setChannelRequireSalary(false);
+        FakeSimilarityRepo repo = new FakeSimilarityRepo();
+        RecordingChannelNotifier notifier = new RecordingChannelNotifier();
+        VacancyPipelineService svc = service().repo(repo).notifier(notifier).config(config)
+            .featureFlags(new TogglableFlags()).build();
+
+        Vacancy candidate = vacancy("Менеджер по продажам", "Подходит", 85);
+        candidate.setId(74L);
+        candidate.setCompany("Ромашка");
+        candidate.setDescription("Обязанности: вести сделки");
+
+        sendReport(svc, List.of(candidate), publicJob());
+
+        assertEquals(1, notifier.sent.size(), "флаг выключен — поведение как раньше");
+    }
+
+    @Test
+    void sendReport_publicRequiringOfficePresence_dropped() throws Exception {
+        // В канале живали «🟡 Логистика с выездом в офис» и «ассистент блогера, выезды» — модель
+        // сама написала про присутствие, но пост всё равно вышел как удалённый
+        RuntimeConfig config = new RuntimeConfig();
+        config.setChannelNotificationsEnabled(true);
+        FakeSimilarityRepo repo = new FakeSimilarityRepo();
+        RecordingChannelNotifier notifier = new RecordingChannelNotifier();
+        VacancyPipelineService svc = service().repo(repo).notifier(notifier).config(config)
+            .featureFlags(new TogglableFlags()).build();
+
+        Vacancy candidate = vacancy("Логист FTL", "Организовывать перевозки", 82);
+        candidate.setId(75L);
+        candidate.setCompany("Ромашка");
+        candidate.setSalaryFrom(100000);
+        candidate.setNoveltyNote("логистика с выездом в офис");
+        candidate.setDescription("Обязанности: перевозки");
+
+        sendReport(svc, List.of(candidate), publicJob());
+
+        assertEquals(0, notifier.sent.size(), "требование присутствия — не удалёнка");
+        assertEquals(List.of(75L), repo.markedNotified);
+    }
+
+    @Test
+    void requiresPresence_negationAndOfficeAdjective_areNotPresence() {
+        Vacancy ok = vacancy("Ассистент", "вести календарь", 80);
+        ok.setNoveltyNote("стандартная офисная работа");   // «офисная» = характер задач, не место
+        assertFalse(com.hh.gui.service.ChannelPublisher.requiresPresence(ok), "офисная работа ≠ присутствие в офисе");
+
+        ok.setNoveltyNote("без выездов, всё онлайн");
+        assertFalse(com.hh.gui.service.ChannelPublisher.requiresPresence(ok), "отрицание не считается");
+
+        ok.setNoveltyNote("регулярные выезды к клиенту");
+        assertTrue(com.hh.gui.service.ChannelPublisher.requiresPresence(ok));
+
+        ok.setNoveltyNote("");
+        ok.setAiReason("работа на месте, офис в Москве");
+        assertTrue(com.hh.gui.service.ChannelPublisher.requiresPresence(ok));
+    }
+
     // ── Ручная модерация публичных постов ──
 
     private static class ModerationEnabledFlags extends FeatureFlags {

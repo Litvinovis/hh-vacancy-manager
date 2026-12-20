@@ -48,15 +48,16 @@ public final class VkPostFormatter {
         sb.append(hook(f)).append("\n");
         // Не f.company(): поля общие с Telegram и там уже HTML-экранированы, а стена VK —
         // plain text, и «Джони & Клайд» выходил в пост как «Джони &amp; Клайд».
-        if (VacancyPostFormatter.hasRealCompany(v)) {
-            sb.append(v.getCompany().trim()).append("\n");
+        String company = VacancyPostFormatter.companyName(v);
+        if (!VacancyPostFormatter.NO_COMPANY.equals(company)) {
+            sb.append(company).append("\n");
         }
         sb.append("\n");
         if (f.reason() != null && !f.reason().isBlank()) {
             sb.append("Что делать: ").append(VacancyPostFormatter.capitalize(f.reason())).append("\n");
         }
-        String noveltyNote = AiText.clean(v.getNoveltyNote());
-        if (noveltyNote != null && !noveltyNote.isBlank()) {
+        String noveltyNote = VacancyPostFormatter.noveltyNote(v);
+        if (!noveltyNote.isEmpty()) {
             sb.append("Почему интересно: ").append(VacancyPostFormatter.capitalize(noveltyNote)).append("\n");
         }
         sb.append("\n");
@@ -87,13 +88,8 @@ public final class VkPostFormatter {
 
     /** Ссылка на вакансию hh без трекинга выдачи (?hhtmFrom=…): короче и не выдаёт, откуда перешли. */
     static String cleanUrl(String url) {
-        if (url == null) return null;
-        java.util.regex.Matcher m = HH_VACANCY.matcher(url);
-        return m.find() ? "https://hh.ru/vacancy/" + m.group(1) : url;
+        return VacancyPostFormatter.cleanUrl(url);
     }
-
-    private static final java.util.regex.Pattern HH_VACANCY =
-        java.util.regex.Pattern.compile("^https?://(?:[\\w-]+\\.)?hh\\.ru/vacancy/(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /** Строка в посте, куда смотреть за откликом. Ссылка сама — в комментарии. */
     private static String applyHint(Vacancy v) {
@@ -153,7 +149,8 @@ public final class VkPostFormatter {
             VacancyPostFormatter.Fields f = VacancyPostFormatter.fields(v);
             sb.append(i + 1).append(") ").append(hook(f)).append("\n");
             List<String> details = new ArrayList<>();
-            if (VacancyPostFormatter.hasRealCompany(v)) details.add(v.getCompany().trim());
+            String company = VacancyPostFormatter.companyName(v);
+            if (!VacancyPostFormatter.NO_COMPANY.equals(company)) details.add(company);
             if (f.reason() != null && !f.reason().isBlank()) {
                 details.add(truncateAtWord(VacancyPostFormatter.capitalize(f.reason().trim()), DIGEST_REASON_CHARS));
             }

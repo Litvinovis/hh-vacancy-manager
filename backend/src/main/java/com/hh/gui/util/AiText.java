@@ -1,6 +1,9 @@
 package com.hh.gui.util;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -10,6 +13,14 @@ import java.util.regex.Pattern;
  * «свободa» с латинской a. Похожие латинские буквы внутри русского слова чиним, а текст с
  * иероглифами или словом из двух алфавитов, которое не чинится, выбрасываем целиком —
  * строка 💡/🟢 необязательная, пост без неё лучше поста с мусором.
+ *
+ * <p>Английские слова этой проверкой не ловились: «employer»/«positions»/«little» — не смесь
+ * алфавитов в одном слове, поэтому в постах 2742 (23.11) и 2673 (19.11) на стене ВК остались
+ * «Some positions offer a fixed remote salary of 80 000 rubles…», «выбрать employer из разных
+ * регионов» и «хотим Someone, who will do everything», а в 1849 — «Много обращений, little
+ * technical». Отсюда вторая проверка: латинские слова вне белого списка. Список передаёт
+ * вызывающий код ({@link #clean(String, Collection)}) — названия компаний и инструментов из
+ * фактов и из самой вакансии легальны, а придуманное моделью английское слово нет.
  */
 public final class AiText {
 
@@ -32,6 +43,16 @@ public final class AiText {
 
     /** Текст, пригодный к публикации, или null, если он испорчен. Пустой вход возвращается как есть. */
     public static String clean(String text) {
+        return clean(text, Set.of());
+    }
+
+    /**
+     * @param allowed латинские слова, которые в этом тексте законны: названия компаний, сервисов и
+     *                инструментов из фактов (для статей) или из полей вакансии (для строк 💡/🟡).
+     *                Без них проверка отбраковывала бы «Garden Hotel & Spa» и «Bitrix24» наравне с
+     *                выдуманным «salary».
+     */
+    public static String clean(String text, Collection<String> allowed) {
         if (text == null || text.isBlank()) return text;
         if (CJK.matcher(text).find()) return null;
         StringBuilder out = new StringBuilder(text.length());
@@ -47,7 +68,89 @@ public final class AiText {
             out.append(word);
             last = m.end();
         }
-        return out.append(text.substring(last)).toString();
+        String cleaned = out.append(text.substring(last)).toString();
+        return hasLatinLeak(cleaned, allowed) ? null : cleaned;
+    }
+
+    /**
+     * Латинские слова, законные в русском тексте о нерыночной удалёнке сами по себе: профессии,
+     * метрики, сервисы, площадки. Модель пишет по-английски обычно не их, а связные слова фразы
+     * («offer», «salary», «who will») — они и должны отбраковываться.
+     */
+    private static final Set<String> DOMAIN_WORDS = Set.of(
+        // профессии, метрики и процессы — пишутся латиницей и в русских постах
+        "it", "hr", "pr", "seo", "smm", "ppc", "ugc", "crm", "erp", "bpm", "ai", "ml", "iot", "qa",
+        "ux", "ui", "kpi", "okr", "ctr", "roi", "arpu", "sql", "html", "css", "js", "php", "api",
+        "scrum", "kanban", "sprint", "freelance", "e-commerce", "ecommerce", "digital",
+        "reel", "reels", "stories",
+        // «hh.ru» в тексте статей обязателен (закрытые вакансии, источники), иначе проверка
+        // отбраковывала бы почти каждую статью на служебном домене
+        "hh", "ru",
+        // инструменты и площадки, которые встретишь в описании любой удалённой вакансии
+        "figma", "notion", "trello", "jira", "confluence", "asana", "miro", "calendly", "photoshop",
+        "illustrator", "premiere", "canva", "excel", "powerpoint", "mysql", "postgres",
+        "linux", "windows", "macos", "android", "iphone", "pdf", "docx", "xlsx", "csv", "sms",
+        "google", "telegram", "whatsapp", "viber", "skype", "zoom", "discord", "youtube", "tiktok",
+        "instagram", "pinterest", "behance", "dribbble", "ozon", "wildberries", "avito", "yandex",
+        "aliexpress", "amazon", "shopify", "wordpress",
+        // бренды, которые пишутся с маленькой буквы и без них ломались бы посты о поддержка/продажах
+        "amocrm", "bitrix", "bitrix24", "tilda", "taplink");
+
+    /**
+     * Беглый латинский токен вместе с приклеенным дефисом русским словом: «digital-агентство»,
+     * «fashion-бренд» — так в русском тексте пишут заимствованное определение, а не английскую
+     * фразу. Без этого правила половина постов об SMM не проходила бы проверку.
+     */
+    private static final Pattern LATIN_RUN = Pattern.compile("[A-Za-z][A-Za-z'’]*(?:-\\p{L}+)*");
+
+    /** Есть ли в тексте латинские слова, которым не место в русском посте. */
+    static boolean hasLatinLeak(String text, Collection<String> allowed) {
+        Set<String> known = new HashSet<>(allowed.size() + 8);
+        for (String s : allowed) known.add(s.toLowerCase(java.util.Locale.ROOT));
+        Matcher m = LATIN_RUN.matcher(text);
+        int unknownCapitalized = 0;
+        while (m.find()) {
+            String token = m.group();
+            if (token.indexOf('-') >= 0 && hasCyrillic(token)) continue;   // «beauty-студия»
+            if (token.length() < 2) continue;                              // «A/B-тесты»
+            String lower = token.toLowerCase(java.util.Locale.ROOT);
+            if (DOMAIN_WORDS.contains(lower) || known.contains(lower)) continue;
+            if (isAllCaps(token)) continue;                                 // «MAX», «WB», «SEO»
+            if (!Character.isUpperCase(token.charAt(0))) return true;
+            // Слово с заглавной — возможно название; их подряд много = английская фраза.
+            if (++unknownCapitalized >= 3) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasCyrillic(String s) {
+        return CYRILLIC.matcher(s).find();
+    }
+
+    private static boolean isAllCaps(String token) {
+        for (int i = 0; i < token.length(); i++) {
+            char ch = token.charAt(i);
+            if (Character.isLetter(ch) && !Character.isUpperCase(ch)) return false;
+        }
+        return true;
+    }
+
+    /** Латинские слова из исходника — в белый список для {@link #clean(String, Collection)}. */
+    public static Set<String> latinTokens(String... sources) {
+        Set<String> out = new HashSet<>();
+        for (String src : sources) {
+            if (src == null) continue;
+            Matcher m = LATIN_RUN.matcher(src);
+            while (m.find()) {
+                String token = m.group();
+                if (token.indexOf('-') >= 0) {
+                    // «fashion-бренд» → берём только латинскую часть: в тексте она может встречаться и одна
+                    token = token.substring(0, token.indexOf('-'));
+                }
+                if (token.length() >= 2) out.add(token.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return out;
     }
 
     private static boolean isMixed(String word) {

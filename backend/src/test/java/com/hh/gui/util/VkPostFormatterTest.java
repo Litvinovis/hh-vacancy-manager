@@ -234,4 +234,41 @@ class VkPostFormatterTest {
 
         assertEquals("Утренняя подборка: 1 удалённая вакансия", post.lines().findFirst().orElseThrow());
     }
+
+    // ═══════ добавлено 19.12.2026: тон одинаковый на обеих площадках ═══════
+
+    @Test
+    void publicPost_personalEmployer_matchesTelegramWording() {
+        // В TG-статьях ИП уже назывался «частный работодатель», а в карточках обеих площадок
+        // стояло ФИО («170 из 605 опубликованных»)
+        Vacancy v = hhLinked();
+        v.setCompany("Морковин Дмитрий Иванович");
+
+        String post = VkPostFormatter.publicPost(v, "remotevibe");
+        assertTrue(post.contains("частный работодатель"), post);
+        assertFalse(post.contains("Морковин"), post);
+        assertFalse(post.contains("&amp;"), "стена ВК — plain text, HTML-сущности в неё писать нельзя");
+    }
+
+    @Test
+    void publicPost_emptyNoveltyLine_isOmittedNotDanglingLabel() {
+        Vacancy v = hhLinked();
+        v.setTitle("Бухгалтер по расчёту заработной платы");
+        v.setNoveltyColor("yellow");
+        v.setNoveltyNote("стандартная бухгалтерия");
+
+        assertFalse(VkPostFormatter.publicPost(v, "remotevibe").contains("Почему интересно"),
+            VkPostFormatter.publicPost(v, "remotevibe"));
+    }
+
+    @Test
+    void digestPost_fioEmployer_shownAsPrivateEmployerInList() {
+        Vacancy v = hhLinked();
+        v.setCompany("Серебрякова Лариса Сергеевна");
+        v.setTitle("Видеомонтажёр Reels");
+
+        String post = VkPostFormatter.digestPost(List.of(v), "remotevibe", 9);
+        assertTrue(post.contains("частный работодатель"), post);
+        assertFalse(post.contains("Серебрякова"), post);
+    }
 }

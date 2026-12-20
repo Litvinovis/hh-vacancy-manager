@@ -18,10 +18,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Живой HTTP-сервер вместо мока: проверяем ровно то, что отличает Gemini от OpenRouter —
- * форму запроса (мышление выключается своим параметром) и реакцию на отказ по региону
+ * форму запроса (мышление сводится к минимуму своим параметром) и реакцию на отказ по региону
  * выхода. Оба поведения появились 20.09.2026 после замеров на боевом ключе: из 12
  * одинаковых запросов 5 прошли, 7 вернули 400 «User location is not supported»;
  * а с max_tokens=30 без отключения мышления приходил пустой content.
+ * Значение параметра — «minimal»: «none» Google с 10-х чисел декабря 2026 отклоняет
+ * как INVALID_ARGUMENT (в локальном стабе это не видно, поэтому зафиксировано здесь).
  *
  * Путь сервера содержит «generativelanguage.googleapis.com», потому что анализатор
  * узнаёт Gemini по URL — так же, как OpenRouter.
@@ -75,7 +77,7 @@ class GeminiCallTest {
     @Test
     void geminiRequest_disablesThinkingSoTheBudgetGoesToTheAnswer() {
         assertEquals("готово", analyzer.generateText("привет", 100));
-        assertTrue(lastBody.get().contains("\"reasoning_effort\":\"none\""),
+        assertTrue(lastBody.get().contains("\"reasoning_effort\":\"minimal\""),
             "без этого модели 3.x тратят весь max_tokens на размышление: " + lastBody.get());
         assertFalse(lastBody.get().contains("\"reasoning\":"),
             "параметр OpenRouter Gemini не понимает: " + lastBody.get());
