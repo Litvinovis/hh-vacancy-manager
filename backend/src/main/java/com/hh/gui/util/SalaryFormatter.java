@@ -131,8 +131,11 @@ public final class SalaryFormatter {
         boolean hasFrom = v.getSalaryFrom() != null && v.getSalaryFrom() > 0;
         boolean hasTo = v.getSalaryTo() != null && v.getSalaryTo() > 0;
         if (!hasFrom && !hasTo) return null;
-        Integer from = rounded ? roundDown(v.getSalaryFrom()) : v.getSalaryFrom();
-        Integer to = rounded ? roundDown(v.getSalaryTo()) : v.getSalaryTo();
+        // Граница «нет» — это null, а не 0: hh и парсер Telegram кладут отсутствующую сторону
+        // вилки нулём в 447 + 23 строках базы (salary_to=0 при salary_from>0). Первая версия
+        // округления печатала их как «от 50 000 до 0 ₽» (живые посты VK 3142, 3148 от 19.12.2026).
+        Integer from = hasFrom ? (rounded ? roundDown(v.getSalaryFrom()) : v.getSalaryFrom()) : null;
+        Integer to = hasTo ? (rounded ? roundDown(v.getSalaryTo()) : v.getSalaryTo()) : null;
         StringBuilder sb = new StringBuilder();
         if (from != null && to != null && from.equals(to)) {
             // «от 1 500 до 1 500» — так hh и Telegram-посты передают фиксированную сумму
