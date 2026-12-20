@@ -1241,8 +1241,12 @@ public class VacancyAiAnalyzer {
             String cleanReason = com.hh.gui.util.AiText.clean(reason, allowed);
             String cleanNote = com.hh.gui.util.AiText.clean(noveltyNote, allowed);
             if (cleanReason == null || cleanNote == null) {
-                log.warn("AI вернул испорченный текст для вакансии {}, поле очищено: reason='{}' noveltyNote='{}'",
-                    id, reason, noveltyNote);
+                // Называем именно отбракованное поле: в логе 20.12.2026 «поле очищено» висело с
+                // обоими текстами, и было непонятно, какое из них реально испортила модель
+                List<String> spoiled = new ArrayList<>();
+                if (cleanReason == null) spoiled.add("reason='" + reason + "'");
+                if (cleanNote == null) spoiled.add("noveltyNote='" + noveltyNote + "'");
+                log.warn("AI вернул испорченный текст для вакансии {}, очищено: {}", id, String.join(" | ", spoiled));
             }
             reason = cleanReason == null ? "" : cleanReason;
             noveltyNote = cleanNote == null ? "" : cleanNote;

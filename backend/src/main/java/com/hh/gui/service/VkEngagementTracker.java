@@ -113,8 +113,8 @@ public class VkEngagementTracker {
         String userToken = vkIdTokens != null ? vkIdTokens.accessToken().orElse(null) : null;
         if (userToken == null) return;   // без пользовательского токена стену не прочитать
         try {
-            Map<?, ?> resp = call("wall.get", Map.of("owner_id", "-" + groupId, "count", "100"), userToken);
-            List<?> items = (List<?>) ((Map<?, ?>) resp.get("response")).get("items");
+            pruneForeignCache();
+            List<?> items = wallWindow(userToken);
             Map<String, Integer> sizes = vacancyRepo.vkPostSizes();
             Map<String, String> kinds = articleRepo.publishedPostKinds();
             long since = Instant.now().minus(WINDOW).getEpochSecond();
@@ -150,6 +150,37 @@ public class VkEngagementTracker {
         }
     }
 
+    /**
+     * Посты окна метрик.
+     *
+     * `wall.get` отдаёт не больше 100 постов за запрос, а за 7 дней их накапливается ~180
+     * (26.09–19.12.2026: 2453 поста в ленте). С одним запросом метрики «за 7 дней» на самом
+     * деле считались по ~4 последним дням — и это искало сравнение форматов постов между собой.
+     * Страницы берутся, пока встречи с постами старше окна не было.
+     */
+    static final int WALL_PAGE = 100;
+    static final int WALL_MAX_PAGES = 5;
+
+    private List<Object> wallWindow(String userToken) throws Exception {
+        long since = Instant.now().minus(WINDOW).getEpochSecond();
+        List<Object> out = new ArrayList<>();
+        for (int page = 0; page < WALL_MAX_PAGES; page++) {
+            Map<?, ?> resp = call("wall.get", Map.of(
+                "owner_id", "-" + groupId,
+                "count", String.valueOf(WALL_PAGE),
+                "offset", String.valueOf(page * WALL_PAGE)), userToken);
+            Object r = resp.get("response");
+            if (!(r instanceof Map<?, ?> m) || !(m.get("items") instanceof List<?> items) || items.isEmpty()) break;
+            out.addAll(items);
+            Object total = m.get("count");
+            boolean olderThanWindow = items.stream().anyMatch(p ->
+                !(p instanceof Map<?, ?> post) || !(post.get("date") instanceof Number d) || d.longValue() < since);
+            if (olderThanWindow) break;
+            if (!(total instanceof Number n) || out.size() >= n.intValue()) break;
+        }
+        return out;
+    }
+
     /** Тип поста по нашим записям: сколько вакансий в нём и не статья ли это. */
     static String typeOf(String postId, Map<String, Integer> sizes, Map<String, String> kinds) {
         String kind = kinds.get(postId);
@@ -164,28 +195,43 @@ public class VkEngagementTracker {
     }
 
     /**
-     * Комментариев под постом написано не нами.
+     * Комментариев под постом написано не нами — см. {@link #foreignComments}.
      *
-     * Счётчик `comments` из wall.get включает собственный комментарий группы: под каждой
-     * вакансией и подборкой бот оставляет «Откликнуться: …» (ссылки в тексте режут охват), и на
-     * 19.12.2026 метрика показывала 34 комментария у подборок и 19 у вакансий при нуле чужих —
-     * Grafana рисовала вовлечённость там, где её нет, а на эти цифры опирался выбор формата
-     * постов. Поэтому проверяем состав комментариев, а не берём счётчик.
-     *
-     * Бюджет на прогон ({@link #COMMENT_AUDIT_LIMIT}) — чтобы раз в 2 часа не гонять
-     * wall.getComments по всем ста постам; после исчерпания берётся счётчик стены, и это
-     * сказано в логе один раз.
+     * Бюджет на прогон ({@link #COMMENT_AUDIT_LIMIT}) нужен, чтобы раз в 2 часа не гонять
+     * wall.getComments по всем постам окна: посчитанное кэшируется, и за прогон проверяются
+     * только новые посты.
      */
     static final int COMMENT_AUDIT_LIMIT = 40;
     private int commentBudget;
     private volatile boolean budgetExhaustedLogged;
 
+    /**
+     * Уже посчитанный состав комментариев: post_id → {чужих, когда посчитано}. Без кэша каждый
+     * прогон тратил бюджет 40 запросов на одни и те же свежие посты, а остальное окно
+     * считалось по счётчику стены, где лежит и наш «Откликнуться»: за сутки после деплоя #303
+     * метрика показала 26 + 10 «комментариев» при нуле настоящих (проверено `wall.getComments`
+     * постов 3140–3148 — под каждым ровно один наш комментарий).
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, long[]> foreignCache =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long CACHE_TTL_MS = 10 * 24 * 3600_000L;
+
+    /** Посты старше окна метрикам уже не нужны — кэш не должен расти бесконечно. */
+    void pruneForeignCache() {
+        long cutoff = System.currentTimeMillis() - CACHE_TTL_MS;
+        foreignCache.values().removeIf(v -> v[1] < cutoff);
+    }
+
+    /** Сколько комментариев под постом написали не мы (свой «Откликнуться…» не считается). */
     private int foreignComments(Map<?, ?> post, String userToken, int declared) {
         if (declared == 0) return 0;
+        String key = String.valueOf(post.get("id"));
+        long[] cached = foreignCache.get(key);
+        if (cached != null) return (int) cached[0];
         if (commentBudget <= 0) {
             if (!budgetExhaustedLogged) {
                 budgetExhaustedLogged = true;
-                log.info("VK: аудит комментариев остановлен на {} постах за прогон — дальше берём счётчик стены",
+                log.info("VK: аудит комментариев остановлен на {} постах за прогон — остаток окна досчитаем в следующих",
                     COMMENT_AUDIT_LIMIT);
             }
             return declared;
@@ -194,17 +240,18 @@ public class VkEngagementTracker {
         try {
             Map<?, ?> resp = call("wall.getComments", Map.of(
                 "owner_id", "-" + groupId,
-                "post_id", String.valueOf(post.get("id")),
+                "post_id", key,
                 "count", "100",
                 "sort", "desc",
                 "need_likes", "0",
                 "thread_items_count", "10"), userToken);
             Object r = resp.get("response");
             if (!(r instanceof Map<?, ?> m) || !(m.get("items") instanceof List<?> list)) return declared;
-            return countForeign(list, -Long.parseLong(groupId));
+            int foreign = countForeign(list, -Long.parseLong(groupId));
+            foreignCache.put(key, new long[]{foreign, System.currentTimeMillis()});
+            return foreign;
         } catch (Exception e) {
-            log.debug("VK: состав комментариев поста {} не получен ({}), берём счётчик стены",
-                post.get("id"), e.getMessage());
+            log.debug("VK: состав комментариев поста {} не получен ({}), берём счётчик стены", key, e.getMessage());
             return declared;
         }
     }
