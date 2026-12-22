@@ -26,6 +26,14 @@ public class ArticleGenerator {
 
     private static final Logger log = LoggerFactory.getLogger(ArticleGenerator.class);
     private static final int MAX_TOKENS = 1800;
+    /**
+     * Допустимая длина статьи. Просьба в промпте — 800–1400, границы проверки шире: из 26
+     * опубликованных статей 14 попали в 700–1300, 6 в 1301–1800, 4 короче 700 и 2 длиннее 1800
+     * (замер 21.12.2026), самая короткая — 593 знака с хэштегами. Отбраковываем только выбросы,
+     * иначе модель будет крутиться в повторах.
+     */
+    static final int MIN_ARTICLE_CHARS = 400;
+    static final int MAX_ARTICLE_CHARS = 2000;
     /** Так помечены отказы прескрина (VacancyDiscovery); в статье пометка ни к чему. */
     private static final String PRESCREEN_PREFIX = "Прескрининг: ";
 
@@ -77,6 +85,15 @@ public class ArticleGenerator {
             if (text == null) {
                 log.warn("Статья id={} «{}»: модель вернула испорченный текст, попробуем позже", a.getId(), topic.title());
                 giveUpAfterRetries(a, "испорченный текст");
+                continue;
+            }
+            // Длина: просьба в промпте сама по себе не работала (замеры 21.12.2026: из 26 статей
+            // 6 длиннее 1300 знаков и 2 длиннее 1800 при прежней просьбе 700–1100; теперь в
+            // промпте 800–1400). Границы широкие — ловим выбросы, а не каждое отклонение.
+            if (text.length() < MIN_ARTICLE_CHARS || text.length() > MAX_ARTICLE_CHARS) {
+                log.warn("Статья id={} «{}»: длина {} вне {}–{}, попробуем позже",
+                    a.getId(), topic.title(), text.length(), MIN_ARTICLE_CHARS, MAX_ARTICLE_CHARS);
+                giveUpAfterRetries(a, "длина " + text.length());
                 continue;
             }
             List<Long> wrong = facts == null ? List.of() : unsupportedNumbers(text, facts);
@@ -185,7 +202,7 @@ public class ArticleGenerator {
               .append(facts).append("\n\n");
         }
         sb.append("ТРЕБОВАНИЯ К ТЕКСТУ:\n")
-          .append("- 700–1100 символов, обычный текст без разметки.\n")
+          .append("- 800–1400 символов, обычный текст без разметки.\n")
           .append("- Пиши по-русски. Иностранное слово уместно только если это название компании, ")
           .append("сервиса или инструмента из фактов; «salary», «employer», «some positions» и подобное — ошибка.\n")
           .append("- Первая строка — цепляющая, по делу, без кликбейта; она видна в ленте до «Показать полностью».\n")
@@ -395,7 +412,10 @@ public class ArticleGenerator {
             + "ровно как здесь, не пересчитывай и не округляй):\n"
             + facts + "\n\n"
             + "ТРЕБОВАНИЯ:\n"
-            + "- 900–1400 символов, обычный текст без разметки, короткие абзацы.\n"
+            // Просьба 900–1400 не соблюдалась ни разу: из 28 обзоров 23 попали в 1400–2000,
+            // средняя длина 1787 (замер 21.12.2026). Просим то, что модель и так пишет, —
+            // поисковый текст длиннее поста для подписчиков, и это нормально.
+            + "- 1500–2100 символов, обычный текст без разметки, короткие абзацы.\n"
             + "- Что за работа, чем занимаются по этим вакансиям, какие зарплаты, кого ищут — по фактам.\n"
             + "- Названия компаний из фактов можно упомянуть как примеры; ФИО людей не упоминай.\n"
             + "- Без внешних ссылок, без эмодзи-списков (максимум один эмодзи), без хэштегов.\n"
@@ -469,9 +489,16 @@ public class ArticleGenerator {
               .append(" (по ").append(salaries.size()).append(" вакансиям с указанной зарплатой)\n");
         }
         sb.append("примеры вакансий (название — работодатель — зарплата):\n");
-        matched.stream().limit(6).forEach(v -> sb.append("- ").append(v.getTitle()).append(" — ")
-            .append(employerForFacts(v)).append(" — ")
-            .append(com.hh.gui.util.SalaryFormatter.forReport(v)).append("\n"));
+        // Примеры — лучшие по оценке, а не первые попавшиеся из выборки: раньше в обзор
+        // уходили первые шесть строк в порядке репозитория, и среди них оказывалась чужая
+        // профессия (тренер Ozon Банка в обзоре менеджеров маркетплейсов, id65).
+        matched.stream()
+            .sorted(java.util.Comparator.comparingInt(
+                (com.hh.gui.model.Vacancy v) -> v.getAiScore() == null ? 0 : v.getAiScore()).reversed())
+            .limit(6)
+            .forEach(v -> sb.append("- ").append(v.getTitle()).append(" — ")
+                .append(employerForFacts(v)).append(" — ")
+                .append(com.hh.gui.util.SalaryFormatter.forReport(v)).append("\n"));
         sb.append("чем предстоит заниматься (кратко по вакансиям):\n");
         // Белый список — латиница самой вакансии: иначе «вести клиентов в amoCRM» отбраковывалось
         // здесь, хотя это легальное слово из объявления, и материал для обзора терял строку

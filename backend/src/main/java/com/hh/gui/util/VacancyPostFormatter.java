@@ -87,9 +87,67 @@ public final class VacancyPostFormatter {
 
     /** «Фамилия Имя Отчество» или «Фамилия И. О.» — типовой вид ИП и самозанятых в hh. */
     static boolean isPersonalName(String company) {
-        return company.matches("(?u)[А-ЯЁ][а-яё]+(?: [А-ЯЁ][а-яё]+){2}")
-            || company.matches("(?u)[А-ЯЁ][а-яё]+(?: [А-ЯЁ]\\.){2}");
+        String[] words = company.split(" ");
+        // Отчество в конце — самый сильный признак человека, он перевешивает организационные
+        // слова в начале: «Компанеец Виктория Александровна» — ФИО (фамилия начинается на
+        // «компан»), а «Арбитражный Управляющий Лаптова Ирина Сергеевна» — частная практика.
+        if (endsWithPatronymic(words)) return true;
+        // Организационные слова вычёркивают название из ФИО: в базе «Академия Виктора Лапина»,
+        // «Московская Служба Кадров», «Клиника Золотое Правило», «Ювелирная Мастерская Дасаева» —
+        // три слова с заглавных, но это компании, а не люди.
+        for (String w : words) {
+            String lower = w.toLowerCase(java.util.Locale.ROOT);
+            for (String stem : ORGANIZATION_STEMS) {
+                if (lower.startsWith(stem)) return false;
+            }
+        }
+        if (company.matches("(?u)[А-ЯЁ][а-яё]+(?: [А-ЯЁ][а-яё]+){2}")) return true;
+        if (company.matches("(?u)[А-ЯЁ][а-яё]+(?: [А-ЯЁ]\\.){2}")) return true;
+        // Четыре и более слов без отчества в конце — только с родовым окончанием:
+        // «Абдуллаев Фархад Вагиф Оглы» (живой пост VK 3142).
+        if (words.length < 4) return false;
+        for (String w : words) {
+            if (!w.matches("(?u)[А-ЯЁ][а-яё]+")) return false;
+        }
+        String last = words[words.length - 1].toLowerCase(java.util.Locale.ROOT);
+        for (String suffix : LINEAGE_SUFFIXES) {
+            if (last.endsWith(suffix)) return true;
+        }
+        return false;
     }
+
+    /** Последнее слово — отчество («Сергеевич», «Владимировна»). */
+    private static boolean endsWithPatronymic(String[] words) {
+        if (words.length < 3) return false;
+        String last = words[words.length - 1].toLowerCase(java.util.Locale.ROOT);
+        if (!last.matches("(?u)[а-яё]+")) return false;
+        for (String suffix : PATRONYMIC_SUFFIXES) {
+            if (last.endsWith(suffix) && last.length() - suffix.length() >= 3) return true;
+        }
+        return false;
+    }
+
+    /** Отчества: «Сергеевич», «Владимировна», «Ильинична». */
+    private static final String[] PATRONYMIC_SUFFIXES = {
+        "ович", "евич", "ич", "овна", "евна", "ична", "вна"};
+
+    /** Родовые окончания нерусских отчеств/имён: «Оглы», «Кызы», «улы». */
+    private static final String[] LINEAGE_SUFFIXES = {"оглы", "огли", "кызы", "улы", "ули"};
+
+    /** Слова-признаки организации: с ними название не может быть ФИО. */
+    private static final String[] ORGANIZATION_STEMS = {
+        "компан", "академ", "клиник", "служб", "центр", "студ", "бюро", "агентств", "групп",
+        "холдинг", "школ", "университет", "институт", "фонд", "клуб", "сообществ", "сеть",
+        "торгов", "образовательн", "услуг", "аутсорс", "консалтинг", "рекрут", "кадр",
+        "логист", "медиа", "техно", "трейд", "инвест", "строй", "дизайн", "маркетинг",
+        "производствен", "научн", "медицинск", "юридическ", "бухгалтер", "правил", "улыбк",
+        // добавлено по проверке на всех 798 живых названиях работодателей (21.12.2026):
+        // «Московские Системы Безопасности», «Агрохолдинг Белая Дача», «Туроператор Невские Сезоны»,
+        // «Реабилитационный Центр Дерево Гинкго», «Первая Экспертная Бухгалтерия»
+        "мастерск", "ювелирн", "ателье", "салон", "лавка", "магазин", "ресторан", "кафе",
+        "аптеч", "ломбард", "страхов", "банк", "биржа", "кооператив", "товарищ", "предприят",
+        "организ", "учрежден", "управлен", "реабилитац", "здрав", "лаборатор", "администрац",
+        "систем", "безопасн", "агро", "туроператор", "турагентств", "неруд"};
 
     /**
      * Строка «почему интересно» в печатном виде или «» — если она ничего не добавляет.
@@ -103,13 +161,35 @@ public final class VacancyPostFormatter {
         String note = AiText.clean(v.getNoveltyNote(), allowedLatin(v));
         if (note == null || note.isBlank()) return "";
         String title = v.getTitle() == null ? "" : v.getTitle().toLowerCase(java.util.Locale.ROOT);
-        for (String word : note.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}]+")) {
-            if (word.length() < 4) continue;
+        // Цифры в токене сохраняем: «1С» — содержательное слово, а не мусор
+        for (String word : note.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (word.isEmpty() || SHORT_STOPWORDS.contains(word)) continue;
             if (isFiller(word)) continue;
-            if (title.contains(stem(word))) continue;   // уже сказано в заголовке
+            if (saidInTitle(title, word)) continue;
             return note.trim();                          // нашлось содержательное слово
         }
         return "";
+    }
+
+    /**
+     * Короткие служебные слова. Раньше вместо этого списка стоял порог «длина ≥ 4», и он
+     * выбрасывал содержательные короткие токены: «работа с ИИ» и «работа с 1С и CRM» под
+     * заголовками без ИИ/1С/CRM теряли строку целиком (проверено 21.12.2026 на живых карточках).
+     */
+    private static final java.util.Set<String> SHORT_STOPWORDS = java.util.Set.of(
+        "и", "а", "но", "или", "же", "бы", "то", "не", "ни", "в", "во", "с", "со", "по", "на",
+        "за", "из", "у", "о", "об", "от", "до", "для", "без", "под", "над", "при", "про",
+        "как", "так", "что", "это", "через", "между", "только", "очень");
+
+    /**
+     * Слово уже названо в заголовке. Для коротких слов нужно совпадение целиком: подстрокой
+     * «ии» находилось внутри «линии», и строка «работа с ИИ» считалась пересказом заголовка.
+     */
+    private static boolean saidInTitle(String title, String word) {
+        if (word.length() >= 5) return title.contains(stem(word));
+        return java.util.regex.Pattern
+            .compile("(?<![\\p{L}\\p{N}])" + java.util.regex.Pattern.quote(word) + "(?![\\p{L}\\p{N}])")
+            .matcher(title).find();
     }
 
     /** Слова, которые не несут информации о работе, а только называют её «обычной». */

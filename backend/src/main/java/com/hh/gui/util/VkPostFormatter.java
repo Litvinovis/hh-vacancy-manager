@@ -213,13 +213,16 @@ public final class VkPostFormatter {
         return url == null || url.isBlank() ? null : cleanUrl(url);
     }
 
-    /** Для подборки — общий тег, самый частый тег типа работы (если есть) и сообщественный. */
+    /** Для подборки — общий тег, тег самой частой темы и сообщественный. */
     private static List<String> digestHashtags(Map<String, Integer> kinds, String communityScreenName) {
         List<String> tags = new ArrayList<>();
         // Без «ё»: в поиске пишут «удаленная», а не «удалённая»
         tags.add("#удаленнаяработа");
+        // Порог «тема встретилась ≥ 2 раз» убран: заголовок подборки называет темы и при одном
+        // вхождении (пост VK 3168: «ассистенты, контент»), а тег профессии не ставился — поиск ВК
+        // не видел того, что обещал заголовок. kinds содержит только распознанные темы, так что
+        // «обо всём» здесь не появится.
         kinds.entrySet().stream().max(Map.Entry.comparingByValue())
-            .filter(e -> e.getValue() >= 2)
             .ifPresent(e -> tags.add(e.getKey()));
         if (communityScreenName != null && !communityScreenName.isBlank()) {
             tags.add("#вакансии@" + communityScreenName);

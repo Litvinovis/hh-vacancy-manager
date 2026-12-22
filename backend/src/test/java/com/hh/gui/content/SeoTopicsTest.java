@@ -30,4 +30,31 @@ class SeoTopicsTest {
     void keysAreUnique() {
         assertEquals(SeoTopics.ALL.size(), SeoTopics.ALL.stream().map(SeoTopics.Topic::key).distinct().count());
     }
+
+    // ═══════ добавлено 21.12.2026: обзор не должен цитировать чужую профессию ═══════
+
+    @Test
+    void marketplace_excludesOtherProfessionsAndBrandEmployer() {
+        // Живой случай: в обзор «Менеджер маркетплейсов» (id65) попала вакансия
+        // «Ведущий тренер по обучению Ozon Банк» и была приведена читателю как пример профессии.
+        SeoTopics.Topic t = SeoTopics.byKey("seo_marketplace");
+        assertFalse(t.matches(v("Ведущий тренер по обучению Ozon Банк", "")));
+        assertFalse(t.matches(v("Бухгалтер маркетплейсов 1С УНФ", "")));
+        assertFalse(t.matches(v("Дизайнер карточек Wildberries и Ozon", "")));
+        // свои остаются
+        assertTrue(t.matches(v("Менеджер маркетплейсов WB", "")));
+        assertTrue(t.matches(v("Менеджер по работе с Wildberries", "")));
+        assertTrue(t.matches(v("Ассистент менеджера маркетплейсов", "")));
+        assertTrue(t.matches(v("Аналитик по работе с маркетплейсами (Wildberries, Ozon)", "")));
+    }
+
+    @Test
+    void support_excludesNonCustomerOperators() {
+        // «Оператор» без уточнения тянул операторов ФГИС «Меркурий» (2 из 46 в живой выборке)
+        SeoTopics.Topic t = SeoTopics.byKey("seo_support");
+        assertFalse(t.matches(v("Оператор ФГИС \"Меркурий\"", "")));
+        assertFalse(t.matches(v("Оператор станков с ЧПУ", "")));
+        assertTrue(t.matches(v("Специалист Чат-поддержки", "")));
+        assertTrue(t.matches(v("Оператор службы поддержки (звонки|чаты)", "")));
+    }
 }
