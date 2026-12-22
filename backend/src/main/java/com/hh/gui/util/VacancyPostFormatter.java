@@ -161,11 +161,12 @@ public final class VacancyPostFormatter {
         String note = AiText.clean(v.getNoveltyNote(), allowedLatin(v));
         if (note == null || note.isBlank()) return "";
         String title = v.getTitle() == null ? "" : v.getTitle().toLowerCase(java.util.Locale.ROOT);
+        String[] titleWords = title.split("[^\\p{L}\\p{N}]+");
         // Цифры в токене сохраняем: «1С» — содержательное слово, а не мусор
         for (String word : note.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
             if (word.isEmpty() || SHORT_STOPWORDS.contains(word)) continue;
             if (isFiller(word)) continue;
-            if (saidInTitle(title, word)) continue;
+            if (saidInTitle(title, titleWords, word)) continue;
             return note.trim();                          // нашлось содержательное слово
         }
         return "";
@@ -182,14 +183,20 @@ public final class VacancyPostFormatter {
         "как", "так", "что", "это", "через", "между", "только", "очень");
 
     /**
-     * Слово уже названо в заголовке. Для коротких слов нужно совпадение целиком: подстрокой
-     * «ии» находилось внутри «линии», и строка «работа с ИИ» считалась пересказом заголовка.
+     * Слово уже названо в заголовке.
+     *
+     * Длинное сравниваем по корню (окончания всё равно разные: «бухгалтер» — «бухгалтерия»).
+     * Короткое — только по началу слова в заголовке: подстрокой «ии» попадало внутрь «линии»
+     * и содержательная строка считается пересказом, а целословное сравнение, наоборот,
+     * пропускало сокращения — «ассистент ком директора» под заголовком «Ассистент
+     * коммерческого директора» это тот же пересказ (замер 22.12.2026).
      */
-    private static boolean saidInTitle(String title, String word) {
+    private static boolean saidInTitle(String title, String[] titleWords, String word) {
         if (word.length() >= 5) return title.contains(stem(word));
-        return java.util.regex.Pattern
-            .compile("(?<![\\p{L}\\p{N}])" + java.util.regex.Pattern.quote(word) + "(?![\\p{L}\\p{N}])")
-            .matcher(title).find();
+        for (String tw : titleWords) {
+            if (tw.startsWith(word)) return true;
+        }
+        return false;
     }
 
     /** Слова, которые не несут информации о работе, а только называют её «обычной». */

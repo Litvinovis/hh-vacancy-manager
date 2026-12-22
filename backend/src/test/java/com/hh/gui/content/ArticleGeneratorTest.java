@@ -433,6 +433,28 @@ class ArticleGeneratorTest {
     // ═══════ добавлено 21.12.2026: длина текста и релевантность примеров ═══════
 
     @Test
+    void giveUpAlert_carriesTheRejectionReason() {
+        // Статья id62 22.12 отбраковывалась трижды, и по журналу нельзя было понять чем: теперь
+        // причина (какие именно слова) идёт и в лог, и в оповещение владельцу.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Собеседование в zoom и salary обсуждать рано. " + "х".repeat(600);
+        FakeArticles arts = new FakeArticles(); VkArticle article = planned("resume_remote", "article");
+        arts.toGenerate.add(article);
+        List<String> alerts = new ArrayList<>();
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), ai);
+        gen.setTelegramNotifier(new com.hh.gui.service.TelegramNotifier() {
+            @Override public boolean send(String message) { alerts.add(message); return true; }
+        });
+
+        for (int i = 0; i < ArticleGenerator.MAX_GENERATION_ATTEMPTS; i++) {
+            gen.generateDue("2026-09-22");
+        }
+        assertEquals(1, alerts.size(), alerts.toString());
+        assertTrue(alerts.get(0).contains("латиница вне белого списка"), alerts.get(0));
+        assertTrue(alerts.get(0).contains("salary"), alerts.get(0));
+    }
+
+    @Test
     void article_runawayLength_retriedNotPublished() {
         // Просьба о длине в промпте сама по себе не работала: из 26 статей 2 были длиннее 1800
         // знаков при просьбе 700–1100. Выбросы отбраковываем, обычные отклонения — нет.
