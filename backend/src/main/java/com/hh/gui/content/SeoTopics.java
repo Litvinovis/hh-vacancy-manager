@@ -28,13 +28,20 @@ public final class SeoTopics {
      * @param hashtag   тег профессии (без «ё», как пишут в поиске)
      * @param titleMatch корни в названии вакансии, по которым она относится к профессии
      * @param descriptionMatch корни в описании (только для «без опыта»), null — не смотреть
+     * @param titleExclude корни в названии, которые вычёркивают вакансию даже при совпадении
+     *                     titleMatch; null — не вычёркивать
      */
     public record Topic(String key, String headline, String keywords, String hashtag,
-                        Pattern titleMatch, Pattern descriptionMatch) {
+                        Pattern titleMatch, Pattern descriptionMatch, Pattern titleExclude) {
 
         public boolean matches(Vacancy v) {
-            if (titleMatch != null && v.getTitle() != null
-                && titleMatch.matcher(v.getTitle().toLowerCase(Locale.ROOT)).find()) return true;
+            String title = v.getTitle() == null ? null : v.getTitle().toLowerCase(Locale.ROOT);
+            // Вычёркивание раньше совпадения: «Ведущий тренер по обучению Ozon Банк» совпадает
+            // с темой маркетплейсов по слову «ozon», но это тренер в банке-работодателе, а не
+            // работа с маркетплейсами. Такой пример попал в обзор id65 (21.12.2026) и был
+            // приведён читателю как пример профессии.
+            if (title != null && titleExclude != null && titleExclude.matcher(title).find()) return false;
+            if (titleMatch != null && title != null && titleMatch.matcher(title).find()) return true;
             return descriptionMatch != null && v.getDescription() != null
                 && descriptionMatch.matcher(v.getDescription().toLowerCase(Locale.ROOT)).find();
         }
@@ -46,7 +53,12 @@ public final class SeoTopics {
     }
 
     private static Topic t(String key, String headline, String keywords, String hashtag, String titleRegex) {
-        return new Topic(key, headline, keywords, hashtag, re(titleRegex), null);
+        return new Topic(key, headline, keywords, hashtag, re(titleRegex), null, null);
+    }
+
+    private static Topic t(String key, String headline, String keywords, String hashtag,
+                           String titleRegex, String excludeRegex) {
+        return new Topic(key, headline, keywords, hashtag, re(titleRegex), null, re(excludeRegex));
     }
 
     public static final List<Topic> ALL = List.of(
@@ -55,10 +67,19 @@ public final class SeoTopics {
             "#ассистент", "ассистент|помощни|секретар|right hand"),
         t("seo_marketplace", "Менеджер маркетплейсов на удалёнке: вакансии Wildberries и Ozon",
             "менеджер маркетплейсов удаленно, работа на wildberries из дома, менеджер ozon вакансии",
-            "#маркетплейсы", "маркетплейс|wildberries|ozon|озон|\\bwb\\b|\\bвб\\b|яндекс маркет"),
+            "#маркетплейсы", "маркетплейс|wildberries|ozon|озон|\\bwb\\b|\\bвб\\b|яндекс маркет",
+            // Совпадение по бренду тянет в обзор чужие профессии: «Ведущий тренер по обучению
+            // Ozon Банк», «Бухгалтер маркетплейсов», «Дизайнер карточек Wildberries». Обзор
+            // обещает менеджеров, и зарплаты в нём должны быть про менеджеров.
+            "бухгалтер|дизайн|тренер|преподават|репетитор|разработчик|программист|тестировщик"
+                + "|инженер|юрист|курьер|водител|упаковщик|кладовщик|комплектовщик|грузчик|кассир"
+                + "|рекрутер|\\bhr\\b|копирайт|smm|смм|таргетолог|монтаж|делопроизводител"),
         t("seo_support", "Работа оператором чата и поддержки из дома: что предлагают",
             "работа оператором чата на дому, удаленная работа в поддержке, модератор удаленно",
-            "#поддержка", "поддержк|оператор|модерат|служб[аы] заботы|support"),
+            "#поддержка", "поддержк|оператор|модерат|служб[аы] заботы|support",
+            // «Оператор» без уточнения тянет операторов ФГИС, станков и склада — это не
+            // поддержка клиентов (живая выборка 21.12.2026: 2 из 46).
+            "фгис|станк|склад|производств|\\b1с\\b|котельн"),
         t("seo_smm", "SMM и контент на удалёнке: вакансии для контент-менеджеров и креаторов",
             "smm менеджер удаленно, контент-менеджер вакансии, работа копирайтером на дому, ugc креатор",
             "#smm", "smm|смм|контент|копирайт|креатор|ugc|рилс|reels|редактор"),
@@ -76,7 +97,7 @@ public final class SeoTopics {
             "#продажи", "продаж|по работе с клиент|аккаунт"),
         new Topic("seo_no_experience", "Удалённая работа без опыта: вакансии, куда берут новичков",
             "удаленная работа без опыта, работа на дому для новичков, подработка онлайн без опыта",
-            "#безопыта", null, re("без опыта|опыт не (обязателен|нужен|требуется)|обучим|всему научим"))
+            "#безопыта", null, re("без опыта|опыт не (обязателен|нужен|требуется)|обучим|всему научим"), null)
     );
 
     public static Topic byKey(String key) {

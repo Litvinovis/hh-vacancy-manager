@@ -271,4 +271,18 @@ class VkPostFormatterTest {
         assertTrue(post.contains("частный работодатель"), post);
         assertFalse(post.contains("Серебрякова"), post);
     }
+
+    @Test
+    void digestPost_topicTagPresentEvenWhenEachTopicOccursOnce() {
+        // Живой пост VK 3168: заголовок обещал «ассистенты, контент», а тега профессии не было —
+        // порог «тема ≥ 2 раз» не пускал его в хэштеги, и поиск ВК не видел обещанного.
+        Vacancy assistant = hhLinked(); assistant.setTitle("Бизнес-ассистент руководителя");
+        Vacancy pm = hhLinked(); pm.setTitle("Project Manager (YouTube, вебинары)");
+        Vacancy content = hhLinked(); content.setTitle("Контент-менеджер / Content Marketing Manager");
+
+        String post = VkPostFormatter.digestPost(List.of(assistant, pm, content), "remotevibe", 9);
+        assertTrue(post.contains("#ассистент") || post.contains("#контент"),
+            "тег доминирующей темы должен быть: " + post);
+        assertTrue(post.endsWith("#вакансии@remotevibe"), post);
+    }
 }
