@@ -2,6 +2,7 @@ package com.hh.gui.util;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -98,5 +99,42 @@ class AiTextTest {
         assertTrue(tokens.contains("igaming"), tokens.toString());
         assertTrue(tokens.contains("amocrm"), tokens.toString());
         assertTrue(!tokens.contains("a"), "однобуквенные токены не нужны: «A/B-тест»");
+    }
+
+    // ═══════ причина отбраковки для логов (добавлено 22.12.2026) ═══════
+
+    @Test
+    void defect_namesTheReason() {
+        assertEquals("иероглифы", AiText.defect("Аналитика и数字-управление", Set.of()));
+        assertEquals("смешанные алфавиты в слове «полусRemote»",
+            AiText.defect("стандартная полусRemote работа", Set.of()));
+        String latin = AiText.defect("Это позволяет выбрать employer из регионов", Set.of());
+        assertTrue(latin.startsWith("латиница вне белого списка"), latin);
+        assertTrue(latin.contains("employer"), latin);
+        assertNull(AiText.defect("обычная организационная работа без сложных требований", Set.of()));
+        assertNull(AiText.defect(null, Set.of()));
+    }
+
+    @Test
+    void defect_agreesWithClean() {
+        // Проверка не должна расходиться с чистильщиком: если defect молчит — clean обязан вернуть текст
+        String[] texts = {
+            "Some positions offer a fixed remote salary of 80 000 rubles.",
+            "Много обращений, little technical, но зарплаты редко",
+            "Вакансии есть в Garden Hotel & Spa",
+            "SMM-лид ведёт Reels и UGC, работает в Figma",
+        };
+        for (String t : texts) {
+            assertEquals(AiText.clean(t, Set.of()) == null, AiText.defect(t, Set.of()) != null, t);
+        }
+    }
+
+    @Test
+    void latinLeaks_respectsWhitelist() {
+        String facts = "работодатели: Garden Hotel & Spa, Appbooster Group";
+        assertEquals(List.of(), AiText.latinLeaks("Вакансии есть в Garden Hotel & Spa и Appbooster Group",
+            AiText.latinTokens(facts)));
+        assertEquals(List.of("employer"),
+            AiText.latinLeaks("выбрать employer из разных регионов", AiText.latinTokens(facts)));
     }
 }

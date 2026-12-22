@@ -314,6 +314,19 @@ class VacancyPostFormatterTest {
     }
 
     @Test
+    void noveltyNote_abbreviationOfTitleWordIsRestating() {
+        // Замер 22.12.2026: целословное сравнение пропускало сокращения — «ассистент ком директора»
+        // под заголовком «Ассистент коммерческого директора» это тот же пересказ
+        assertEquals("", VacancyPostFormatter.noveltyNote(
+            withNote("Ассистент коммерческого директора", "ассистент ком директора")));
+        assertEquals("", VacancyPostFormatter.noveltyNote(
+            withNote("ИИ-иллюстратор для бренда", "работа с ИИ")));
+        // сокращение другой темы остаётся: «smm» не начинается ни с одного слова заголовка
+        assertEquals("работа smm в бьюти-нише",
+            VacancyPostFormatter.noveltyNote(withNote("Контент-менеджер в бьюти-нише", "работа smm в бьюти-нише")));
+    }
+
+    @Test
     void noveltyNote_fillerStillDropped() {
         assertEquals("", VacancyPostFormatter.noveltyNote(withNote("SMM-специалист", "стандартная SMM-работа")));
         assertEquals("", VacancyPostFormatter.noveltyNote(withNote("Бухгалтер", "стандартная офисная работа")));

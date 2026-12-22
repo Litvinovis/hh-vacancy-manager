@@ -81,10 +81,17 @@ public class ArticleGenerator {
             }
             // Та же проверка, что у обзоров: статьи шли в ВК как есть, и «полусRemote», «с periodic
             // выездом» вышли в посте 08.10.2026
-            text = com.hh.gui.util.AiText.clean(text, allowedLatin(facts, topic.title(), topic.brief()));
+            String raw = text;
+            java.util.Set<String> allowed = allowedLatin(facts, topic.title(), topic.brief());
+            text = com.hh.gui.util.AiText.clean(raw, allowed);
             if (text == null) {
-                log.warn("Статья id={} «{}»: модель вернула испорченный текст, попробуем позже", a.getId(), topic.title());
-                giveUpAfterRetries(a, "испорченный текст");
+                // Причина в логе обязательна: без неё не отличить английский мусор (его ловить) от
+                // законного слова, которого нет в белом списке (его туда добавить). Статья id62
+                // 22.12 отбраковывалась трижды подряд, и чем именно — в журнале видно не было.
+                String why = com.hh.gui.util.AiText.defect(raw, allowed);
+                log.warn("Статья id={} «{}»: модель вернула испорченный текст ({}), попробуем позже",
+                    a.getId(), topic.title(), why);
+                giveUpAfterRetries(a, "испорченный текст: " + why);
                 continue;
             }
             // Длина: просьба в промпте сама по себе не работала (замеры 21.12.2026: из 26 статей
@@ -381,11 +388,14 @@ public class ArticleGenerator {
         // Работодателей и инструменты из фактов чистильщик должен узнавать: в обзоре поддержки
         // легальны «BetBoom» и «Bitrix24», а «salary» и «employer» — нет
         String material = facts + " " + topic.headline() + " " + topic.keywords() + " " + vacancyNames(matched);
-        text = com.hh.gui.util.AiText.clean(text, allowedLatin(material));
+        java.util.Set<String> allowed = allowedLatin(material);
+        String rawSeo = text;
+        text = com.hh.gui.util.AiText.clean(rawSeo, allowed);
         if (text == null) {
             // Испорченный ответ: не публикуем, следующий тик попросит модель заново
-            log.warn("Обзор id={} «{}»: модель вернула испорченный текст, попробуем позже", a.getId(), topic.key());
-            giveUpAfterRetries(a, "испорченный текст");
+            String why = com.hh.gui.util.AiText.defect(rawSeo, allowed);
+            log.warn("Обзор id={} «{}»: модель вернула испорченный текст ({}), попробуем позже", a.getId(), topic.key(), why);
+            giveUpAfterRetries(a, "испорченный текст: " + why);
             return false;
         }
         List<Long> wrong = unsupportedNumbers(text, facts);

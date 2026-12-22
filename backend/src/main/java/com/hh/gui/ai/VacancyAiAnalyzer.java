@@ -1241,11 +1241,14 @@ public class VacancyAiAnalyzer {
             String cleanReason = com.hh.gui.util.AiText.clean(reason, allowed);
             String cleanNote = com.hh.gui.util.AiText.clean(noveltyNote, allowed);
             if (cleanReason == null || cleanNote == null) {
-                // Называем именно отбракованное поле: в логе 20.12.2026 «поле очищено» висело с
-                // обоими текстами, и было непонятно, какое из них реально испортила модель
+                // Называем именно отбракованное поле и причину: в логе 20.12.2026 висело
+                // «поле очищено» с обоими текстами, и было непонятно, что испортила модель —
+                // иероглифы, смесь алфавитов или английское слово вне объявления.
                 List<String> spoiled = new ArrayList<>();
-                if (cleanReason == null) spoiled.add("reason='" + reason + "'");
-                if (cleanNote == null) spoiled.add("noveltyNote='" + noveltyNote + "'");
+                if (cleanReason == null) spoiled.add("reason='" + reason + "' → "
+                    + com.hh.gui.util.AiText.defect(reason, allowed));
+                if (cleanNote == null) spoiled.add("noveltyNote='" + noveltyNote + "' → "
+                    + com.hh.gui.util.AiText.defect(noveltyNote, allowed));
                 log.warn("AI вернул испорченный текст для вакансии {}, очищено: {}", id, String.join(" | ", spoiled));
             }
             reason = cleanReason == null ? "" : cleanReason;
