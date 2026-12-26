@@ -429,4 +429,80 @@ class ArticleGeneratorTest {
         assertEquals(1, new ArticleGenerator(arts, vac, ai).generateDue("2026-09-28"));
         assertEquals("generated", arts.updated.get(0).getStatus());
     }
+
+    // ═══════ добавлено 21.12.2026: длина текста и релевантность примеров ═══════
+
+    @Test
+    void giveUpAlert_carriesTheRejectionReason() {
+        // Статья id62 22.12 отбраковывалась трижды, и по журналу нельзя было понять чем: теперь
+        // причина (какие именно слова) идёт и в лог, и в оповещение владельцу.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Собеседование в zoom и salary обсуждать рано. " + "х".repeat(600);
+        FakeArticles arts = new FakeArticles(); VkArticle article = planned("resume_remote", "article");
+        arts.toGenerate.add(article);
+        List<String> alerts = new ArrayList<>();
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), ai);
+        gen.setTelegramNotifier(new com.hh.gui.service.TelegramNotifier() {
+            @Override public boolean send(String message) { alerts.add(message); return true; }
+        });
+
+        for (int i = 0; i < ArticleGenerator.MAX_GENERATION_ATTEMPTS; i++) {
+            gen.generateDue("2026-09-22");
+        }
+        assertEquals(1, alerts.size(), alerts.toString());
+        assertTrue(alerts.get(0).contains("латиница вне белого списка"), alerts.get(0));
+        assertTrue(alerts.get(0).contains("salary"), alerts.get(0));
+    }
+
+    @Test
+    void article_runawayLength_retriedNotPublished() {
+        // Просьба о длине в промпте сама по себе не работала: из 26 статей 2 были длиннее 1800
+        // знаков при просьбе 700–1100. Выбросы отбраковываем, обычные отклонения — нет.
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Первая строка-хук.\n\n" + "х".repeat(ArticleGenerator.MAX_ARTICLE_CHARS + 500);
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("resume_remote", "article"));
+
+        assertEquals(0, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22"));
+        assertStillPlanned(arts.updated, "слишком длинный текст не публикуем, но и тему не снимаем");
+        assertEquals(1, arts.updated.get(0).getGenAttempts());
+    }
+
+    @Test
+    void article_tooShort_retriedNotPublished() {
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Совсем короткая заметка о удалёнке. " + "х".repeat(250);   // ~285 знаков
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("resume_remote", "article"));
+
+        assertEquals(0, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22"));
+        assertStillPlanned(arts.updated, "короче MIN_ARTICLE_CHARS — пробуем снова");
+    }
+
+    @Test
+    void article_ordinaryLengthStillPublished() {
+        // Границы широкие: текст на 1500 знаков при просьбе 800–1400 публиковать можно
+        FakeAnalyzer ai = new FakeAnalyzer();
+        ai.reply = "Первая строка-хук.\n\n" + "х".repeat(1500) + "\n\nА вы как думаете?";
+        FakeArticles arts = new FakeArticles(); arts.toGenerate.add(planned("resume_remote", "article"));
+
+        assertEquals(1, new ArticleGenerator(arts, new FakeVacancies(), ai).generateDue("2026-09-22"));
+        assertEquals("generated", arts.updated.get(0).getStatus());
+    }
+
+    @Test
+    void seoFacts_examplesAreBestScoredNotFirstFound() {
+        // Раньше примеры брались как matched.limit(6) — в порядке репозитория, и в обзор
+        // менеджеров маркетплейсов попал тренер Ozon Банка (id65).
+        com.hh.gui.model.Vacancy low = vacancy("Менеджер маркетплейсов слабый", "Ромашка", 50000, "вести карточки");
+        low.setAiScore(60);
+        com.hh.gui.model.Vacancy high = vacancy("Менеджер маркетплейсов сильный", "Ромашка", 90000, "вести карточки");
+        high.setAiScore(95);
+        FakeVacancies vac = new FakeVacancies();
+        vac.approved.add(low); vac.approved.add(high);
+
+        String facts = new ArticleGenerator(new FakeArticles(), vac, new FakeAnalyzer())
+            .seoFacts(java.util.List.of(low, high));
+
+        assertTrue(facts.indexOf("сильный") < facts.indexOf("слабый"),
+            "лучшая по оценке вакансия должна идти первой: " + facts);
+    }
 }

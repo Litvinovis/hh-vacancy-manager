@@ -281,4 +281,96 @@ class VacancyPostFormatterTest {
         v.setAiReason("анализ и数字-управление");
         assertFalse(VacancyPostFormatter.reportEntry(v).contains("💡"), VacancyPostFormatter.reportEntry(v));
     }
+
+    // ═══════ добавлено 21.12.2026: короткие значимые слова и ФИО из 4 слов ═══════
+
+    private Vacancy withNote(String title, String note) {
+        Vacancy v = hhLinked();
+        v.setTitle(title);
+        v.setNoveltyColor("yellow");
+        v.setNoveltyNote(note);
+        return v;
+    }
+
+    @Test
+    void noveltyNote_shortMeaningfulTokens_areContent() {
+        // Порог «длина ≥ 4» выбрасывал ИИ/1С/CRM: строка «работа с ИИ» под заголовком без ИИ
+        // терялась целиком (проверено на живых карточках 21.12.2026).
+        assertEquals("работа с ИИ",
+            VacancyPostFormatter.noveltyNote(withNote("Графический дизайнер промокампаний", "работа с ИИ")));
+        assertEquals("работа с 1С и CRM",
+            VacancyPostFormatter.noveltyNote(withNote("Менеджер по закупкам", "работа с 1С и CRM")));
+        assertEquals("работа с ИИ и графикой",
+            VacancyPostFormatter.noveltyNote(withNote("Графический дизайнер промокампаний для криптобиржи", "работа с ИИ и графикой")));
+    }
+
+    @Test
+    void noveltyNote_shortTokenMatchesTitleOnlyAsWholeWord() {
+        // Подстрокой «ии» находилось внутри «линии» — строка считалась пересказом заголовка
+        assertEquals("работа с ИИ",
+            VacancyPostFormatter.noveltyNote(withNote("Линии поддержки клиентов", "работа с ИИ")));
+        // а настоящее совпадение по-прежнему считается пересказом
+        assertEquals("", VacancyPostFormatter.noveltyNote(withNote("Работа с ИИ в дизайне", "работа с ИИ")));
+    }
+
+    @Test
+    void noveltyNote_abbreviationOfTitleWordIsRestating() {
+        // Замер 22.12.2026: целословное сравнение пропускало сокращения — «ассистент ком директора»
+        // под заголовком «Ассистент коммерческого директора» это тот же пересказ
+        assertEquals("", VacancyPostFormatter.noveltyNote(
+            withNote("Ассистент коммерческого директора", "ассистент ком директора")));
+        assertEquals("", VacancyPostFormatter.noveltyNote(
+            withNote("ИИ-иллюстратор для бренда", "работа с ИИ")));
+        // сокращение другой темы остаётся: «smm» не начинается ни с одного слова заголовка
+        assertEquals("работа smm в бьюти-нише",
+            VacancyPostFormatter.noveltyNote(withNote("Контент-менеджер в бьюти-нише", "работа smm в бьюти-нише")));
+    }
+
+    @Test
+    void noveltyNote_fillerStillDropped() {
+        assertEquals("", VacancyPostFormatter.noveltyNote(withNote("SMM-специалист", "стандартная SMM-работа")));
+        assertEquals("", VacancyPostFormatter.noveltyNote(withNote("Бухгалтер", "стандартная офисная работа")));
+        assertEquals("", VacancyPostFormatter.noveltyNote(withNote("Монтажёр Reels", "стандартная монтажная рутина")));
+        // содержательное остаётся
+        assertEquals("ведение календаря и переписки",
+            VacancyPostFormatter.noveltyNote(withNote("Ассистент руководителя", "ведение календаря и переписки")));
+    }
+
+    @Test
+    void companyName_fourWordPersonalName_withPatronymicSuffix() {
+        // Живой пост VK 3142: «Абдуллаев Фархад Вагиф Оглы» — правило на три слова его пропускало
+        Vacancy v = hhLinked();
+        v.setCompany("Абдуллаев Фархад Вагиф Оглы");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("частный работодатель"), VacancyPostFormatter.publicPost(v));
+        v.setCompany("Иванов Иван Иванович");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("частный работодатель"));
+    }
+
+    @Test
+    void companyName_multiWordCompanyNames_areNotPersonal() {
+        // Живые работодатели из базы: правило «три слова с заглавной» считало их людьми.
+        Vacancy v = hhLinked();
+        for (String company : new String[]{"Академия Виктора Лапина", "Московская Служба Кадров",
+                "Клиника Золотое Правило", "Ювелирная Мастерская Дасаева", "Глобал Эстейт Групп",
+                "Реабилитационный Центр Дерево Гинкго", "Голасо детский футбольный клуб",
+                "Школа Блокси"}) {
+            v.setCompany(company);
+            assertTrue(VacancyPostFormatter.publicPost(v).contains(company),
+                company + " → " + VacancyPostFormatter.publicPost(v));
+        }
+    }
+
+    @Test
+    void companyName_realPersonalNames_stillRecognized() {
+        // Живые ФИО из базы, включая нестандартное отчество («Зайфулин»), вьетнамское имя
+        // и инициалы
+        Vacancy v = hhLinked();
+        for (String fio : new String[]{"Сохин Олег Сергеевич", "Гайбудинов Ренат Зайфулин",
+                "Салихов Рестям Самиуллович", "Морковин Д. И.", "Абдуллаев Фархад Вагиф Оглы",
+                "Чинь Хоанг Хиеп"}) {
+            v.setCompany(fio);
+            assertTrue(VacancyPostFormatter.publicPost(v).contains("частный работодатель"), fio);
+            assertFalse(VacancyPostFormatter.publicPost(v).contains(fio.split(" ")[0]), fio);
+        }
+    }
 }
