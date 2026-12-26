@@ -207,4 +207,50 @@ class VkIdTokenServiceTest {
         assertTrue(sent.get(0).contains("vk-token-refresh"), sent.get(0));
         assertEquals("EXT_AT", s.accessToken().orElseThrow(), "пока минута есть — токен ещё отдаём");
     }
+
+    @Test
+    void refreshExternalNow_nonExternalMode_doesNothing() throws Exception {
+        // Режим VK ID (refresh_token непустой) — внешний скрипт не наш, не запускаем.
+        VkIdTokenService s = service(tokenFile(NOW.getEpochSecond() + 3600), NOW);
+        assertFalse(s.refreshExternalNow());
+    }
+
+    @Test
+    void refreshExternalNow_externalMode_runsScriptAndReloadsToken() throws Exception {
+        Path f = tokenFile(NOW.getEpochSecond() + 3600, "EXT_AT", "");
+        AtomicInteger runs = new AtomicInteger();
+        VkIdTokenService s = new VkIdTokenService("54780855", f, authUrl, Clock.fixed(NOW, ZoneOffset.UTC), registry, null) {
+            @Override protected int runRefreshScript() throws Exception {
+                runs.incrementAndGet();
+                Files.writeString(f, new ObjectMapper().writeValueAsString(Map.of(
+                    "access_token", "EXT_NEW", "refresh_token", "", "device_id", "DEV1",
+                    "state", "st1", "expires_at", NOW.getEpochSecond() + 7200, "user_id", 22019477, "scope", "wall photos")));
+                return 0;
+            }
+        };
+        assertTrue(s.refreshExternalNow());
+        assertEquals(1, runs.get());
+        assertEquals("EXT_NEW", s.accessToken().orElseThrow(), "после скрипта перечитали файл со свежим токеном");
+    }
+
+    @Test
+    void refreshExternalNow_cooldown_blocksImmediateSecondRun() throws Exception {
+        Path f = tokenFile(NOW.getEpochSecond() + 3600, "EXT_AT", "");
+        AtomicInteger runs = new AtomicInteger();
+        VkIdTokenService s = new VkIdTokenService("54780855", f, authUrl, Clock.fixed(NOW, ZoneOffset.UTC), registry, null) {
+            @Override protected int runRefreshScript() { runs.incrementAndGet(); return 0; }
+        };
+        assertTrue(s.refreshExternalNow());
+        assertFalse(s.refreshExternalNow(), "кулдаун 10 мин защищает от шторма при массовых ошибках");
+        assertEquals(1, runs.get());
+    }
+
+    @Test
+    void refreshExternalNow_scriptFails_returnsFalse() throws Exception {
+        Path f = tokenFile(NOW.getEpochSecond() + 3600, "EXT_AT", "");
+        VkIdTokenService s = new VkIdTokenService("54780855", f, authUrl, Clock.fixed(NOW, ZoneOffset.UTC), registry, null) {
+            @Override protected int runRefreshScript() { return 1; }
+        };
+        assertFalse(s.refreshExternalNow());
+    }
 }

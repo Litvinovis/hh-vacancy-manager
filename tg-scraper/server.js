@@ -370,7 +370,14 @@ async function openChannel(page, channel) {
     await page.waitForTimeout(500);
   }
 
-  const searchBox = page.locator('.main-search-sidebar-header input.input-search-input');
+  // Telegram Web K перенёс поле поиска из шапки сайдбара в ряд .main-search-row,
+  // и старый «.main-search-sidebar-header input…» перестал находить что-либо
+  // (26.12.2026: после ребута все чтения каналов падали на этом локаторе). Класс
+  // input-search-input прежний, но полей теперь два (левая/центральная колонки) —
+  // якоримся на стабильный id левой колонки, где живёт поиск по чатам. .first():
+  // при открытии панели поиска кратко появляется второй такой же input, и без
+  // .first() локатор падает в strict mode violation (проверено 26.12.2026).
+  const searchBox = page.locator('#column-left input.input-search-input').first();
   await searchBox.click({ force: true });
   await searchBox.fill('');
   await searchBox.fill(`@${channel}`);
@@ -454,7 +461,7 @@ async function searchChannels(query) {
     await page.waitForTimeout(500);
   }
 
-  const searchBox = page.locator('.main-search-sidebar-header input.input-search-input');
+  const searchBox = page.locator('#column-left input.input-search-input').first();
   if (await searchBox.count() === 0) return { ok: false, reason: 'search_box_not_found' };
   await searchBox.click({ force: true });
   await searchBox.fill('');

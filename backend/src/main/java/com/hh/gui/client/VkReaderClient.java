@@ -59,6 +59,13 @@ public class VkReaderClient {
         return userReadToken == null || userReadToken.isEmpty() ? null : userReadToken;
     }
 
+    /** error 5 «access_token was given to another ip address» — токен привязан к IP выдачи, лечится refresh'ем. */
+    private static boolean isTokenIpError(Map<String, Object> json) {
+        if (!(json.get("error") instanceof Map<?, ?> err)) return false;
+        return err.get("error_code") instanceof Number n && n.intValue() == 5
+            && String.valueOf(err.get("error_msg")).contains("another ip");
+    }
+
     /**
      * Fetches up to {@code count} most recent wall posts from a public community.
      * Empty list (never an exception) on missing config, a transport failure, or a VK
@@ -91,6 +98,10 @@ public class VkReaderClient {
             @SuppressWarnings("unchecked")
             Map<String, Object> json = mapper.readValue(body, Map.class);
             if (json.containsKey("error")) {
+                // Токен привязан к IP выдачи; при смене адреса лечится внеплановым refresh.
+                if (isTokenIpError(json) && vkIdTokens != null && vkIdTokens.refreshExternalNow()) {
+                    return fetchWallPosts(communityId, count); // один повтор со свежим токеном
+                }
                 log.error("VK API вернул ошибку при чтении сообщества {}: {}", communityId, body);
                 return List.of();
             }
@@ -138,6 +149,9 @@ public class VkReaderClient {
             @SuppressWarnings("unchecked")
             Map<String, Object> json = mapper.readValue(body, Map.class);
             if (json.containsKey("error")) {
+                if (isTokenIpError(json) && vkIdTokens != null && vkIdTokens.refreshExternalNow()) {
+                    return fetchComments(communityId, postId, count); // один повтор со свежим токеном
+                }
                 log.error("VK API вернул ошибку при чтении комментариев поста {}_{}: {}", communityId, postId, body);
                 return List.of();
             }
