@@ -361,23 +361,18 @@ async function collectMessages(page, channel) {
  * switches every time.
  */
 async function openChannel(page, channel) {
-  // Opening a chat slides the sidebar off-screen in single-pane mode (see the
-  // viewport comment in getContext) — clicking it back into view first is what
-  // makes the search box reachable on the 2nd+ channel in a session.
-  const backBtn = page.locator('.sidebar-back-button');
-  if (await backBtn.count() > 0) {
-    await backBtn.first().click({ force: true }).catch(() => {});
+  // Сайдкар работает в two-pane (1400×1000, см. getContext): сайдбар не уезжает при
+  // открытии чата, и поле поиска доступно на любом канале сессии. Кнопка «назад»
+  // (workaround для single-pane) здесь только сворачивает поиск — после её клика
+  // input исчезает и клик падает в таймаут (проверено 26.12.2026: 3 канала подряд
+  // открываются без «назад», с ней — channel_not_found). Если поле всё же свёрнуто,
+  // раскрываем его триггером в шапке.
+  const searchBox = page.locator('#column-left input.input-search-input').first();
+  if (!(await searchBox.isVisible().catch(() => false))) {
+    const trigger = page.locator('.sidebar-header-search-trigger').first();
+    if (await trigger.count() > 0) await trigger.click({ force: true }).catch(() => {});
     await page.waitForTimeout(500);
   }
-
-  // Telegram Web K перенёс поле поиска из шапки сайдбара в ряд .main-search-row,
-  // и старый «.main-search-sidebar-header input…» перестал находить что-либо
-  // (26.12.2026: после ребута все чтения каналов падали на этом локаторе). Класс
-  // input-search-input прежний, но полей теперь два (левая/центральная колонки) —
-  // якоримся на стабильный id левой колонки, где живёт поиск по чатам. .first():
-  // при открытии панели поиска кратко появляется второй такой же input, и без
-  // .first() локатор падает в strict mode violation (проверено 26.12.2026).
-  const searchBox = page.locator('#column-left input.input-search-input').first();
   await searchBox.click({ force: true });
   await searchBox.fill('');
   await searchBox.fill(`@${channel}`);
@@ -452,16 +447,14 @@ async function searchChannels(query) {
   await page.goto('https://web.telegram.org/k/', { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
   await page.waitForTimeout(2500);
 
-  // Same sidebar-off-screen issue as openChannel — a chat left open from an
-  // earlier /channel call in this same long-lived page needs the sidebar
-  // brought back before its search box is reachable.
-  const backBtn = page.locator('.sidebar-back-button');
-  if (await backBtn.count() > 0) {
-    await backBtn.first().click({ force: true }).catch(() => {});
+  // Two-pane: сайдбар не уезжает, поле поиска доступно без «назад» (клик «назад»
+  // сворачивает поиск — см. openChannel). Если поле свёрнуто — раскрываем триггером.
+  const searchBox = page.locator('#column-left input.input-search-input').first();
+  if (!(await searchBox.isVisible().catch(() => false))) {
+    const trigger = page.locator('.sidebar-header-search-trigger').first();
+    if (await trigger.count() > 0) await trigger.click({ force: true }).catch(() => {});
     await page.waitForTimeout(500);
   }
-
-  const searchBox = page.locator('#column-left input.input-search-input').first();
   if (await searchBox.count() === 0) return { ok: false, reason: 'search_box_not_found' };
   await searchBox.click({ force: true });
   await searchBox.fill('');
