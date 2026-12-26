@@ -1,7 +1,9 @@
 package com.hh.gui.util;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -105,10 +107,25 @@ public final class AiText {
 
     /** Есть ли в тексте латинские слова, которым не место в русском посте. */
     static boolean hasLatinLeak(String text, Collection<String> allowed) {
+        return !latinLeaks(text, allowed).isEmpty();
+    }
+
+    /**
+     * Латинские слова, из-за которых текст не пройдёт проверку (пусто = текст годен).
+     *
+     * Нужно для логов: `clean()` возвращает null без причины, и по записи «модель вернула
+     * испорченный текст» нельзя было понять, что именно отбраковать — английский мусор
+     * (его надо ловить) или законное слово, которого не хватает в белом списке (его надо
+     * туда добавить). Живой случай 22.12.2026: статья id62 отбраковывалась трижды подряд и
+     * прошла с четвёртой попытки, а чем именно — в журнале видно не было.
+     */
+    public static List<String> latinLeaks(String text, Collection<String> allowed) {
+        if (text == null || text.isBlank()) return List.of();
         Set<String> known = new HashSet<>(allowed.size() + 8);
         for (String s : allowed) known.add(s.toLowerCase(java.util.Locale.ROOT));
+        List<String> lowercase = new ArrayList<>();
+        List<String> capitalized = new ArrayList<>();
         Matcher m = LATIN_RUN.matcher(text);
-        int unknownCapitalized = 0;
         while (m.find()) {
             String token = m.group();
             if (token.indexOf('-') >= 0 && hasCyrillic(token)) continue;   // «beauty-студия»
@@ -116,11 +133,35 @@ public final class AiText {
             String lower = token.toLowerCase(java.util.Locale.ROOT);
             if (DOMAIN_WORDS.contains(lower) || known.contains(lower)) continue;
             if (isAllCaps(token)) continue;                                 // «MAX», «WB», «SEO»
-            if (!Character.isUpperCase(token.charAt(0))) return true;
-            // Слово с заглавной — возможно название; их подряд много = английская фраза.
-            if (++unknownCapitalized >= 3) return true;
+            if (!Character.isUpperCase(token.charAt(0))) lowercase.add(token);
+            else capitalized.add(token);
         }
-        return false;
+        // То же решение, что и раньше: строчное неизвестное слово — мусор; неизвестных слов
+        // с заглавной три и больше — это английская фраза, а не название.
+        if (!lowercase.isEmpty()) return cap(lowercase);
+        if (capitalized.size() >= 3) return cap(capitalized);
+        return List.of();
+    }
+
+    /** В лог достаточно нескольких слов, иначе строка разрастётся на весь текст. */
+    private static List<String> cap(List<String> tokens) {
+        return tokens.size() <= 6 ? tokens : tokens.subList(0, 6);
+    }
+
+    /**
+     * Почему текст не годен: человекочитаемая причина для журнала, null — годен.
+     * Проверяет то же, что {@link #clean(String, Collection)}, в том же порядке.
+     */
+    public static String defect(String text, Collection<String> allowed) {
+        if (text == null || text.isBlank()) return null;
+        if (CJK.matcher(text).find()) return "иероглифы";
+        Matcher w = WORD.matcher(text);
+        while (w.find()) {
+            String word = w.group();
+            if (isMixed(word) && isMixed(fixHomoglyphs(word))) return "смешанные алфавиты в слове «" + word + "»";
+        }
+        List<String> leaks = latinLeaks(text, allowed);
+        return leaks.isEmpty() ? null : "латиница вне белого списка: " + leaks;
     }
 
     private static boolean hasCyrillic(String s) {

@@ -1,6 +1,7 @@
 package com.hh.gui.client;
 
 import com.sun.net.httpserver.HttpServer;
+import com.hh.gui.service.VkIdTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,7 +35,10 @@ class VkReaderClientTest {
             String query = ex.getRequestURI().getQuery();
             lastQuery.set(query);
             byte[] body;
-            if (query.contains("access_token=BADTOKEN")) {
+            if (query.contains("access_token=IPTOKEN")) {
+                body = ("{\"error\":{\"error_code\":5,\"error_msg\":\"User authorization failed: "
+                    + "access_token was given to another ip address\"}}").getBytes(StandardCharsets.UTF_8);
+            } else if (query.contains("access_token=BADTOKEN")) {
                 body = "{\"error\":{\"error_code\":5,\"error_msg\":\"User authorization failed\"}}".getBytes(StandardCharsets.UTF_8);
             } else if (query.contains("owner_id=-500")) {
                 body = ("{\"response\":{\"count\":1,\"items\":[{\"id\":789,\"owner_id\":-500,"
@@ -122,5 +127,39 @@ class VkReaderClientTest {
 
         assertTrue(client.fetchWallPosts("500", 10).isEmpty());
         assertNull(lastQuery.get(), "без токена запрос вообще не должен уйти");
+    }
+
+    /** Подменный VkIdTokenService (Mockito): отдаёт текущий токен и по refresh переключает на GOODTOKEN. */
+    private VkIdTokenService fakeTokens(AtomicReference<String> tok, AtomicInteger refreshes, boolean refreshOk) {
+        VkIdTokenService fake = org.mockito.Mockito.mock(VkIdTokenService.class);
+        org.mockito.Mockito.when(fake.accessToken()).thenAnswer(inv -> java.util.Optional.of(tok.get()));
+        org.mockito.Mockito.when(fake.refreshExternalNow()).thenAnswer(inv -> {
+            refreshes.incrementAndGet();
+            if (refreshOk) tok.set("GOODTOKEN");
+            return refreshOk;
+        });
+        return fake;
+    }
+
+    @Test
+    void fetchWallPosts_ipBoundError_refreshesTokenAndRetriesOnce() {
+        AtomicReference<String> tok = new AtomicReference<>("IPTOKEN");
+        AtomicInteger refreshes = new AtomicInteger();
+        ReflectionTestUtils.setField(client, "vkIdTokens", fakeTokens(tok, refreshes, true));
+
+        List<VkReaderClient.VkPost> posts = client.fetchWallPosts("500", 10);
+
+        assertEquals(1, posts.size(), "после внепланового refresh чтение со свежим токеном succeeds");
+        assertEquals(1, refreshes.get(), "ровно один refresh, не шторм");
+    }
+
+    @Test
+    void fetchWallPosts_ipBoundError_refreshFails_returnsEmptyWithoutLoop() {
+        AtomicReference<String> tok = new AtomicReference<>("IPTOKEN");
+        AtomicInteger refreshes = new AtomicInteger();
+        ReflectionTestUtils.setField(client, "vkIdTokens", fakeTokens(tok, refreshes, false));
+
+        assertTrue(client.fetchWallPosts("500", 10).isEmpty());
+        assertEquals(1, refreshes.get(), "неудачный refresh не зацикливает повтор");
     }
 }

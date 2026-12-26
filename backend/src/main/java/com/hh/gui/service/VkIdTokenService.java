@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Пользовательский токен VK через VK ID (OAuth 2.1). Ответ VK на вопрос «как получить
@@ -73,6 +74,19 @@ public class VkIdTokenService {
     private volatile long loadedMtime = -1;
     private volatile boolean fileMissingLogged;
     private volatile boolean ownerAlerted;
+
+    /** Внеплановый запуск внешнего обновляльщика не чаще раза в 10 мин — защита от шторма при массовых ошибках. */
+    static final long EXTERNAL_REFRESH_COOLDOWN_MS = 10 * 60 * 1000L;
+    private volatile long lastExternalRefreshAttempt = Long.MIN_VALUE;
+
+    // Пути внешнего обновляльщика (тот же скрипт, что дёргает vk-token-refresh.timer).
+    // Инлайн-дефолты нужны, чтобы юнит-тесты без Spring-инъекции имели рабочие значения.
+    @Value("${app.vk.token-refresh.node:/home/rover/.nvm/versions/node/v24.22.3/bin/node}")
+    private String refreshNode = "/home/rover/.nvm/versions/node/v24.22.3/bin/node";
+    @Value("${app.vk.token-refresh.script:/opt/hh-gui/tg-scraper/vk-token-refresh.js}")
+    private String refreshScript = "/opt/hh-gui/tg-scraper/vk-token-refresh.js";
+    @Value("${app.vk.token-refresh.playwright-module:/opt/hh-gui/tg-scraper/node_modules/playwright}")
+    private String refreshPlaywrightModule = "/opt/hh-gui/tg-scraper/node_modules/playwright";
 
     /** Пара токенов, как она лежит в файле. expiresAt — epoch-секунды. */
     public record TokenSet(String accessToken, String refreshToken, String deviceId, String state,
@@ -215,6 +229,48 @@ public class VkIdTokenService {
         }
         if (registry != null) registry.counter("vk_id_token_refresh_total", "result", result).increment();
         return "ok".equals(result);
+    }
+
+    /**
+     * Внеплановое обновление внешнего токена. VK привязывает пользовательский токен к IP,
+     * на котором его получили: при смене адреса все чтения падают с error 5
+     * «access_token was given to another ip address» до следующего планового refresh
+     * (до 12 ч; живой случай 24.12.2026 — 10 ч отказов, 119 ошибок). Запускаем тот же
+     * скрипт, что и таймер, немедленно и перечитываем файл. Кулдаун защищает от шторма,
+     * когда ошибкой сыплет сразу несколько вызовов. Возвращает true, если принёс живой токен.
+     */
+    public synchronized boolean refreshExternalNow() {
+        TokenSet t = current();
+        if (t == null || !t.externallyRefreshed()) return false;
+        long now = clock.millis();
+        if (lastExternalRefreshAttempt != Long.MIN_VALUE && now - lastExternalRefreshAttempt < EXTERNAL_REFRESH_COOLDOWN_MS) return false;
+        lastExternalRefreshAttempt = now;
+        boolean ok = false;
+        try {
+            int exit = runRefreshScript();
+            loadedMtime = -1; // заставить current() перечитать файл со свежим токеном
+            TokenSet fresh = current();
+            ok = exit == 0 && fresh != null && fresh.remaining(clock) > 0;
+            log.info("VK: внеплановый refresh токена (смена IP): {}", ok ? "ok" : "не удался (exit=" + exit + ")");
+        } catch (Exception e) {
+            log.warn("VK: внеплановый refresh токена не запустился: {}", e.getMessage());
+        }
+        if (registry != null) registry.counter("vk_id_token_refresh_total", "result", ok ? "ok" : "error").increment();
+        return ok;
+    }
+
+    /** Запуск внешнего скрипта обновления; выделен в метод, чтобы юнит-тесты подменяли его без реального процесса. */
+    protected int runRefreshScript() throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(refreshNode, refreshScript);
+        pb.environment().put("PLAYWRIGHT_MODULE", refreshPlaywrightModule);
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+        p.getInputStream().readAllBytes(); // drains, иначе процесс может заблокироваться на полном буфере
+        if (!p.waitFor(90, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            throw new IOException("скрипт обновления не уложился в 90 с");
+        }
+        return p.exitValue();
     }
 
     private static long num(Object v, long fallback) {
