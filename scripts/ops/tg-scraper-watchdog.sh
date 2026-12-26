@@ -57,8 +57,11 @@ fi
 # нет уже DEEP_CHECK_HOURS часов (пайплайн ходит за источниками раз в 6 часов) —
 # проверяем по-настоящему, то есть проваливаемся в прогрев ниже.
 if [[ "$state" == *'no_active_session'* ]]; then
+  # grep -c печатает «0», но возвращает код 1 при нуле совпадений; под set -e +
+  # pipefail это убивало скрипт ровно в той ветке, где нужна глубокая проверка
+  # (26.12.2026: 197 падений за неделю, сторож молчал вместо прогрева/алерта).
   last_ok=$(journalctl -u tg-scraper --since "-${DEEP_CHECK_HOURS} hours" --no-pager 2>/dev/null \
-            | grep -cF "ok items=")
+            | grep -cF "ok items=" || true)
   if [ "${last_ok:-0}" -gt 0 ]; then
     echo 0 > "$STATE_FILE"
     exit 0
