@@ -76,6 +76,21 @@ public class VacancyAiAnalyzer {
     }
 
     /**
+     * Шаблонный noveltyNote: «стандартная бухгалтерия», «стандартные задачи SMM», «обычные
+     * операции». Промпт просит конкретную черту, но модель всё равно пишет прилагательное
+     * «стандартный/обычный/типичный» (замер 24–27.12.2026: 6 из 30 заметок). Запрет фразы
+     * «стандартная работа» в промпте это не ловит — нужен жёсткий фильтр на корень.
+     * Положительные «нестандартный/необычный/нетипичный» (редкий формат — это как раз green)
+     * не отсекаем: вырезаем их перед проверкой корня.
+     */
+    static boolean isGenericNovelty(String note) {
+        if (note == null || note.isBlank()) return false;
+        String s = note.toLowerCase(java.util.Locale.ROOT)
+            .replace("нестандартн", "").replace("необычн", "").replace("нетипичн", "");
+        return s.contains("стандартн") || s.contains("обычн") || s.contains("типичн");
+    }
+
+    /**
      * Bump this whenever buildPrompt()'s output schema changes (fields added/removed/reworded).
      * It's folded into computeCriteriaHash() so the AI-reuse cache (findAnalyzedByHhIdAndCriteriaHash /
      * findAnalyzedByDedupKeyAndCriteriaHash) can't keep copying forward a verdict produced under an
@@ -656,7 +671,8 @@ public class VacancyAiAnalyzer {
         sb.append("- \"yellow\": обычная организационная работа — самостоятельность и общение с людьми, но без творчества и нестандартного формата\n");
         sb.append("- \"green\": редкая по формату или творческая работа, простор для своих решений, мало жёстких рамок\n");
         sb.append("Между соседними сомневаешься — выбирай менее крайний (yellow). noveltyNote — до 8 слов, почему так ")
-          .append("(например: \"строгий скрипт разговора\"). «Стандартная/обычная/типичная работа» и пересказ названия ")
+          .append("(например: \"строгий скрипт разговора\"). Слова «стандартный/обычный/типичный» в любой форме ")
+          .append("(«стандартная бухгалтерия», «стандартные задачи», «обычные операции») и пересказ названия ")
           .append("вакансии в noveltyNote не пишутся: строка называет конкретную черту работы. Цвет эмодзи уже говорит ")
           .append("«обычная», повтор ни о чём заполняет ленту одинаковыми строками. ")
           .append("Пиши по-русски: латиницей только названия сервисов и инструментов из объявления ")
@@ -1253,6 +1269,14 @@ public class VacancyAiAnalyzer {
             }
             reason = cleanReason == null ? "" : cleanReason;
             noveltyNote = cleanNote == null ? "" : cleanNote;
+
+            // Шаблон «стандартная/обычная/типичная …» — не конкретная черта, а заполнитель
+            // ленты (промпт запрещает, но модель пишет прилагательное). Отбрасываем в пустоту,
+            // как испорченный текст: карточка выйдет без строки novelty, но без шаблона.
+            if (isGenericNovelty(noveltyNote)) {
+                log.warn("AI вернул шаблонный noveltyNote '{}' для вакансии {}, отбрасываем", noveltyNote, id);
+                noveltyNote = "";
+            }
 
             if (!VALID_VERDICTS.contains(verdict)) {
                 log.warn("AI вернул неожиданный verdict '{}' для вакансии {}, приводим к 'no'", verdict, id);
