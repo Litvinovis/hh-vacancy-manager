@@ -1076,7 +1076,7 @@ class VacancyAiAnalyzerTest {
         var method = VacancyAiAnalyzer.class.getDeclaredMethod("parseResponse", String.class, List.class);
         method.setAccessible(true);
         String content = "[{\"id\":\"1\",\"score\":80,\"verdict\":\"дa\",\"reason\":\"ок\","
-            + "\"noveltyColor\":\"Жeлтый\",\"noveltyNote\":\"стандартная работа\"}]";
+            + "\"noveltyColor\":\"Жeлтый\",\"noveltyNote\":\"строгий скрипт разговора\"}]";
         String envelope = "{\"choices\":[{\"message\":{\"content\":"
             + "\"" + content.replace("\"", "\\\"") + "\"}}]}";
         @SuppressWarnings("unchecked")
@@ -1084,6 +1084,39 @@ class VacancyAiAnalyzerTest {
         assertEquals(1, results.size());
         assertEquals("yes", results.get(0).verdict(), "«дa» — это yes, а не молчаливый reject");
         assertEquals("yellow", results.get(0).noveltyColor(), "«Жeлтый» сохраняется как yellow, поле не теряется");
-        assertEquals("стандартная работа", results.get(0).noveltyNote());
+        assertEquals("строгий скрипт разговора", results.get(0).noveltyNote());
+    }
+
+    @Test
+    void isGenericNovelty_rejectsTemplateAdjectives() {
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("стандартная бухгалтерия"));
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("стандартные задачи SMM"));
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("стандартные операции с деньгами"));
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("обычная работа с заявками"));
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("типичная бухгалтерия"));
+        assertTrue(VacancyAiAnalyzer.isGenericNovelty("СТАНДАРТНАЯ БУХГАЛТЕРИЯ"));
+    }
+
+    @Test
+    void isGenericNovelty_keepsConcreteAndPositiveNonStandard() {
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty("строгий скрипт разговора"));
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty("нестандартный формат монтажа"));
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty("необычный творческий формат"));
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty("нетипичная для рынка роль"));
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty(""));
+        assertFalse(VacancyAiAnalyzer.isGenericNovelty(null));
+    }
+
+    @Test
+    void parseResponse_genericNoveltyNote_droppedToEmpty() throws Exception {
+        var method = VacancyAiAnalyzer.class.getDeclaredMethod("parseResponse", String.class, List.class);
+        method.setAccessible(true);
+        String content = "[{\"id\":\"1\",\"score\":80,\"verdict\":\"yes\",\"reason\":\"ок\","
+            + "\"noveltyColor\":\"yellow\",\"noveltyNote\":\"стандартная бухгалтерия\"}]";
+        String envelope = "{\"choices\":[{\"message\":{\"content\":"
+            + "\"" + content.replace("\"", "\\\"") + "\"}}]}";
+        @SuppressWarnings("unchecked")
+        var results = (List<com.hh.gui.ai.VacancyAiAnalyzer.AiResult>) method.invoke(analyzer, envelope, List.of());
+        assertEquals("", results.get(0).noveltyNote(), "шаблон «стандартная …» отбрасывается, а не публикуется");
     }
 }
