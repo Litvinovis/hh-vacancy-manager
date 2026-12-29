@@ -274,7 +274,7 @@ class ArticleGeneratorTest {
 
         String body = arts.updated.get(0).getBody();
         assertTrue(body.contains(ArticleGenerator.SEO_CALL_TO_ACTION), body);
-        assertTrue(body.endsWith("#удаленнаяработа #работанадому #ассистент"), body);
+        assertTrue(body.endsWith("#удаленнаяработа #работанадому #вакансии #удаленка #ассистент"), body);
         assertTrue(!body.contains("#удалённаяработа"), "хэштеги модели срезаны, чтобы не было дублей: " + body);
     }
 
@@ -504,5 +504,46 @@ class ArticleGeneratorTest {
 
         assertTrue(facts.indexOf("сильный") < facts.indexOf("слабый"),
             "лучшая по оценке вакансия должна идти первой: " + facts);
+    }
+
+    @Test
+    void seoPost_withLinksFooter_linksBetweenCallAndHashtags() {
+        String body = ArticleGenerator.seoPost("Текст обзора.\n\nА вы пробовали?",
+            SeoTopics.byKey("seo_analyst"), "Другие обзоры:\n• #hr — vk.com/wall-1_1\nСвежие вакансии: vk.com/club1");
+
+        int cta = body.indexOf(ArticleGenerator.SEO_CALL_TO_ACTION);
+        int links = body.indexOf("vk.com/wall-1_1");
+        int tags = body.indexOf("#удаленнаяработа");
+        assertTrue(cta >= 0 && links > cta && tags > links, "порядок: призыв → перелинковка → хэштеги:\n" + body);
+        assertTrue(body.contains("#вакансии #удаленка #аналитик"), body);
+    }
+
+    @Test
+    void seoLinksFooter_skipsCurrentTopicAndBuildsGroupLink() {
+        VkArticle assistant = new VkArticle();
+        assistant.setTopicKey("seo_assistant"); assistant.setVkPostId("3001");
+        VkArticle designer = new VkArticle();
+        designer.setTopicKey("seo_designer"); designer.setVkPostId("3002");
+        VkArticle current = new VkArticle();
+        current.setTopicKey("seo_analyst"); current.setVkPostId("3003");
+        FakeArticles arts = new FakeArticles() {
+            @Override public List<VkArticle> publishedSeoReviews() { return List.of(current, designer, assistant); }
+        };
+        ArticleGenerator gen = new ArticleGenerator(arts, new FakeVacancies(), new FakeAnalyzer());
+        org.springframework.test.util.ReflectionTestUtils.setField(gen, "groupId", "241042323");
+
+        String footer = gen.seoLinksFooter(SeoTopics.byKey("seo_analyst"));
+
+        assertTrue(footer.contains("vk.com/wall-241042323_3002"), footer);
+        assertTrue(footer.contains("vk.com/wall-241042323_3001"), footer);
+        assertTrue(!footer.contains("_3003"), "текущий обзор не ссылается сам на себя: " + footer);
+        assertTrue(footer.contains("vk.com/club241042323"), footer);
+    }
+
+    @Test
+    void seoLinksFooter_noGroupId_returnsEmpty() {
+        // В юнит-тестах и при пустом app.vk.group-id футер не строится и БД не трогается.
+        assertEquals("", new ArticleGenerator(new FakeArticles(), new FakeVacancies(), new FakeAnalyzer())
+            .seoLinksFooter(SeoTopics.byKey("seo_analyst")));
     }
 }

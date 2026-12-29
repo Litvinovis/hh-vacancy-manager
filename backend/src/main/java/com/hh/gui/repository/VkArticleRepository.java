@@ -161,4 +161,10 @@ public class VkArticleRepository {
     public List<VkArticle> findAll(int limit) {
         return jdbc.query("SELECT * FROM vk_articles ORDER BY planned_for DESC, id DESC LIMIT ?", MAPPER, limit);
     }
+
+    /** Опубликованные SEO-обзоры со ссылками на посты — для перелинковки между обзорами. */
+    public List<VkArticle> publishedSeoReviews() {
+        return jdbc.query("SELECT * FROM vk_articles WHERE kind='seo' AND status='published' " +
+            "AND vk_post_id IS NOT NULL ORDER BY published_at DESC LIMIT 30", MAPPER);
+    }
 }
