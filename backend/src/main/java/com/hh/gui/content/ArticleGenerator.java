@@ -41,6 +41,10 @@ public class ArticleGenerator {
     private final VacancyRepository vacancies;
     private final VacancyAiAnalyzer analyzer;
 
+    /** Positive id сообщества (app.vk.group-id) — для ссылок перелинковки vk.com/club<id>. */
+    @org.springframework.beans.factory.annotation.Value("${app.vk.group-id:}")
+    private String groupId;
+
     public ArticleGenerator(VkArticleRepository articles, VacancyRepository vacancies, VacancyAiAnalyzer analyzer) {
         this.articles = articles;
         this.vacancies = vacancies;
@@ -404,7 +408,7 @@ public class ArticleGenerator {
             giveUpAfterRetries(a, "числа вне фактов " + wrong);
             return false;
         }
-        a.setBody(seoPost(text, topic));
+        a.setBody(seoPost(text, topic, seoLinksFooter(topic)));
         a.setStatus("generated");
         a.setGeneratedAt(Instant.now().toString());
         articles.update(a);
@@ -531,9 +535,42 @@ public class ArticleGenerator {
 
     /** Текст модели + призыв вступить + хэштеги; хэштеги модели срезаются, чтобы не было дублей. */
     static String seoPost(String modelText, SeoTopics.Topic topic) {
+        return seoPost(modelText, topic, "");
+    }
+
+    /**
+     * Футер обзора: призыв + перелинковка + хэштеги. Хэштеги без «ё» (в поиске пишут
+     * «удаленная») и шире, чем раньше: #вакансии/#удаленка — частотные поисковые теги ВК,
+     * по ним обзор находят не только по тегу профессии. Перелинковка (linksFooter) ведёт
+     * на другие обзоры и на стену сообщества — тематический кластер, который поиск любит.
+     */
+    static String seoPost(String modelText, SeoTopics.Topic topic, String linksFooter) {
         String body = withoutHashtags(withoutPreamble(stripMarkup(modelText)));
-        return body + "\n\n" + SEO_CALL_TO_ACTION + "\n\n"
-            + "#удаленнаяработа #работанадому " + topic.hashtag();
+        String links = linksFooter == null || linksFooter.isBlank() ? "" : "\n\n" + linksFooter.strip();
+        return body + "\n\n" + SEO_CALL_TO_ACTION + links + "\n\n"
+            + "#удаленнаяработа #работанадому #вакансии #удаленка " + topic.hashtag();
+    }
+
+    /**
+     * Перелинковка: до трёх свежих опубликованных обзоров других профессий + ссылка на стену.
+     * Ссылки внутренние (vk.com/wall-… и vk.com/club…), не «внешние» из запрета промпта.
+     * Пусто, если id сообщества не настроен или других опубликованных обзоров ещё нет.
+     */
+    String seoLinksFooter(SeoTopics.Topic current) {
+        if (groupId == null || groupId.isBlank()) return "";
+        java.util.List<String> links = new java.util.ArrayList<>();
+        for (VkArticle pa : articles.publishedSeoReviews()) {
+            if (pa.getTopicKey() == null || pa.getTopicKey().equals(current.key())) continue;
+            if (pa.getVkPostId() == null || pa.getVkPostId().isBlank()) continue;
+            SeoTopics.Topic t = SeoTopics.byKey(pa.getTopicKey());
+            if (t == null) continue;
+            links.add("• " + t.hashtag() + " — vk.com/wall-" + groupId + "_" + pa.getVkPostId());
+            if (links.size() >= 3) break;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (!links.isEmpty()) sb.append("Другие обзоры удалённой работы:\n").append(String.join("\n", links)).append("\n");
+        sb.append("Свежие вакансии каждый день: vk.com/club").append(groupId);
+        return sb.toString();
     }
 
     private static String daysAgo(int days) {

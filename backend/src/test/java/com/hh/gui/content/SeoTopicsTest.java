@@ -57,4 +57,41 @@ class SeoTopicsTest {
         assertTrue(t.matches(v("Специалист Чат-поддержки", "")));
         assertTrue(t.matches(v("Оператор службы поддержки (звонки|чаты)", "")));
     }
+
+    // ═══════ добавлено 27.12.2026: расширение поискового охвата ═══════
+
+    @Test
+    void video_excludesInstallersNotVideoEditors() {
+        SeoTopics.Topic t = SeoTopics.byKey("seo_video");
+        assertTrue(t.matches(v("Видеомонтажёр / motion-дизайнер", "")));
+        assertTrue(t.matches(v("Монтажер видео (YouTube)", "")));
+        assertFalse(t.matches(v("Монтажник металлоконструкций", "")), "монтажник — не видеомонтажёр");
+        assertFalse(t.matches(v("Монтажник оборудования", "")));
+    }
+
+    @Test
+    void project_excludesDesignEngineers() {
+        SeoTopics.Topic t = SeoTopics.byKey("seo_project");
+        assertTrue(t.matches(v("Project manager / Менеджер проектов", "")));
+        assertTrue(t.matches(v("Senior product manager", "")));
+        assertFalse(t.matches(v("Инженер-проектировщик", "")), "проектировщик — не IT project manager");
+        assertFalse(t.matches(v("Архитектор-проектировщик", "")));
+    }
+
+    @Test
+    void illustrator_excludesInteriorAndLandscape() {
+        SeoTopics.Topic t = SeoTopics.byKey("seo_illustrator");
+        assertTrue(t.matches(v("2D-художник / иллюстратор", "")));
+        assertTrue(t.matches(v("Концепт-художник персонажей", "")));
+        assertFalse(t.matches(v("Художник-дизайнер интерьера", "")));
+        assertFalse(t.matches(v("Ландшафтный художник", "")));
+    }
+
+    @Test
+    void analyst_target_tutor_matchTheirProfessions() {
+        assertTrue(SeoTopics.byKey("seo_analyst").matches(v("Аналитик данных (BI)", "")));
+        assertTrue(SeoTopics.byKey("seo_target").matches(v("Таргетолог / трафик-менеджер", "")));
+        assertTrue(SeoTopics.byKey("seo_tutor").matches(v("Репетитор по математике онлайн", "")));
+        assertTrue(SeoTopics.byKey("seo_tutor").matches(v("Преподаватель английского удалённо", "")));
+    }
 }
