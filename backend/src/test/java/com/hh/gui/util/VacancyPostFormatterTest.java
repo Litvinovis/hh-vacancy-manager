@@ -373,4 +373,33 @@ class VacancyPostFormatterTest {
             assertFalse(VacancyPostFormatter.publicPost(v).contains(fio.split(" ")[0]), fio);
         }
     }
+
+    @Test
+    void companyName_embeddedIpFioInParentheses_strippedToBrand() {
+        // Живой пост VK 3299 (29.12.2026): «Polza Agency (ИП Ерхов Никита Владимирович)» —
+        // isPersonalName ловил только чистое ФИО, встроенное «(ИП ФИО)» утекало в публикацию.
+        Vacancy v = hhLinked();
+        v.setCompany("Polza Agency (ИП Ерхов Никита Владимирович)");
+        String post = VacancyPostFormatter.publicPost(v);
+        assertTrue(post.contains("Polza Agency"), post);
+        assertFalse(post.contains("Ерхов"), "ФИО ИП не публикуем: " + post);
+        v.setCompany("Персонатика (ИП Добрусина Марина Валерьевна)");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("Персонатика"));
+        assertFalse(VacancyPostFormatter.publicPost(v).contains("Добрусина"));
+    }
+
+    @Test
+    void companyName_onlyIpFioInParentheses_fallsBackToPrivate() {
+        Vacancy v = hhLinked();
+        v.setCompany("(ИП Ерхов Никита Владимирович)");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("частный работодатель"));
+    }
+
+    @Test
+    void companyName_nonPersonalParentheses_kept() {
+        Vacancy v = hhLinked();
+        v.setCompany("Ромашка (маркетплейсы)");
+        assertTrue(VacancyPostFormatter.publicPost(v).contains("Ромашка (маркетплейсы)"),
+            VacancyPostFormatter.publicPost(v));
+    }
 }
