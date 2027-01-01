@@ -285,4 +285,32 @@ class VkPostFormatterTest {
             "тег доминирующей темы должен быть: " + post);
         assertTrue(post.endsWith("#вакансии@remotevibe"), post);
     }
+
+    @Test
+    void hook_titleWithTrailingSalary_notDoubled() {
+        // Живой пост VK 3299: «Маркетолог в NOVO agency — 90 000–100 000 ₽ — от 90 000 до 100 000 ₽».
+        var f = new VacancyPostFormatter.Fields("Маркетолог в NOVO agency — 90 000–100 000 ₽",
+            "NOVO", "от 90 000 до 100 000 ₽", null);
+        assertEquals("Маркетолог в NOVO agency — от 90 000 до 100 000 ₽, удалённо", VkPostFormatter.hook(f));
+    }
+
+    @Test
+    void hook_titleWithOtSalary_notDoubled() {
+        var f = new VacancyPostFormatter.Fields("Копирайтер в школу «Профиматика» — от 50 000 ₽",
+            "X", "от 50 000 ₽", null);
+        assertEquals("Копирайтер в школу «Профиматика» — от 50 000 ₽, удалённо", VkPostFormatter.hook(f));
+    }
+
+    @Test
+    void hook_titleWithoutSalary_unchanged() {
+        var f = new VacancyPostFormatter.Fields("Маркетолог", "X", "от 90 000 ₽", null);
+        assertEquals("Маркетолог — от 90 000 ₽, удалённо", VkPostFormatter.hook(f));
+    }
+
+    @Test
+    void hook_noSalaryField_keepsTitleSalary() {
+        // Нет отдельной вилки — з/п в заголовке единственная, не срезаем.
+        var f = new VacancyPostFormatter.Fields("Маркетолог — 90 000 ₽", "X", "з/п не указана", null);
+        assertEquals("Маркетолог — 90 000 ₽ — удалённо", VkPostFormatter.hook(f));
+    }
 }

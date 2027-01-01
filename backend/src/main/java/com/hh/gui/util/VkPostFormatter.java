@@ -72,7 +72,17 @@ public final class VkPostFormatter {
         String salary = f.salary();
         boolean hasSalary = salary != null && !salary.isBlank() && !salary.contains("не указана");
         String title = cleanTitle(f.title());
+        // Работодатель иногда вписывает з/п в заголовок («Маркетолог — 90 000–100 000 ₽»);
+        // hook добавляет вилку сам — без среза хвоста печаталось дважды (пост VK 3299).
+        if (hasSalary) title = stripTrailingSalary(title);
         return hasSalary ? title + " — " + salary + ", удалённо" : title + " — удалённо";
+    }
+
+    /** Срезает хвостовую сумму с ₽ из заголовка («… — 90 000–100 000 ₽» → «…»), не трогая остальное. */
+    static String stripTrailingSalary(String title) {
+        return title.replaceAll(
+            "\\s*[—–-]?\\s*(?:от\\s|до\\s)?\\d[\\d\\s\\u00A0\\u202F]*(?:[–—-]\\s*\\d[\\d\\s\\u00A0\\u202F]*)?\\s*₽\\s*$",
+            "").trim();
     }
 
     /**

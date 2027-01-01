@@ -81,8 +81,33 @@ public final class VacancyPostFormatter {
      */
     public static String companyName(Vacancy v) {
         if (!hasRealCompany(v)) return NO_COMPANY;
-        String company = v.getCompany().trim();
+        String company = withoutPersonalData(v.getCompany().trim());
+        // Пусто после среза = название состояло только из персональных скобок «(ИП ФИО)» —
+        // это частный работодатель, а не «компания не указана».
+        if (company.isEmpty()) return "частный работодатель";
         return isPersonalName(company) ? "частный работодатель" : company;
+    }
+
+    /**
+     * Убирает скобки с персональными данными, оставляя бренд: «Polza Agency (ИП Ерхов Никита
+     * Владимирович)» → «Polza Agency». isPersonalName ловит только чистое ФИО, а встроенное
+     * «(ИП ФИО)» проскальзывало в публикацию (живой пост VK 3299, 29.12.2026; 3 из 182 карточек).
+     * Скобка снимается, если внутри «ИП» или ФИО; прочие скобки («(маркетплейсы)») остаются.
+     */
+    static String withoutPersonalData(String company) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([^)]*)\\)").matcher(company);
+        StringBuilder sb = new StringBuilder();
+        int last = 0;
+        while (m.find()) {
+            String inner = m.group(1).trim();
+            boolean personal = inner.toUpperCase(java.util.Locale.ROOT).contains("ИП") || isPersonalName(inner);
+            if (personal) {
+                sb.append(company, last, m.start());
+                last = m.end();
+            }
+        }
+        sb.append(company.substring(last));
+        return sb.toString().replaceAll("\\s{2,}", " ").trim();
     }
 
     /** «Фамилия Имя Отчество» или «Фамилия И. О.» — типовой вид ИП и самозанятых в hh. */
